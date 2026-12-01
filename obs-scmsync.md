@@ -1,61 +1,102 @@
-# OBS SCM Sync URLs
+# OBS SCM Sync
 
-Set this on each package in `home:ahjolinna`. Do not set it on the project.
-A project URL would also turn `docs`, `screenshots`, and `scripts` into packages.
+Every OBS package of AtropOS takes its sources from a directory of
+https://github.com/ahjolinna/AtropOS-Linux, set as the package's SCM Sync
+URL:
 
-The branch is `main`. `subdir` is the directory in
-https://github.com/ahjolinna/AtropOS-Linux
+    https://github.com/ahjolinna/AtropOS-Linux.git?subdir=DIRECTORY#main
 
-| Package | SCM Sync URL |
-|---|---|
-| plasma6-login-manager | `https://github.com/ahjolinna/AtropOS-Linux.git?subdir=plasma6-login-manager#main` |
-| patterns-atropos | `https://github.com/ahjolinna/AtropOS-Linux.git?subdir=patterns#main` |
-| atropos-performance | `https://github.com/ahjolinna/AtropOS-Linux.git?subdir=performance#main` |
-| atropos-check | `https://github.com/ahjolinna/AtropOS-Linux.git?subdir=check#main` |
-| atropos-nvidia | `https://github.com/ahjolinna/AtropOS-Linux.git?subdir=nvidia#main` |
-| PackageKit-backend-atropos | `https://github.com/ahjolinna/AtropOS-Linux.git?subdir=packagekit#main` |
-| AtropOS-release | `https://github.com/ahjolinna/AtropOS-Linux.git?subdir=release#main` |
-| grub2-branding-atropos | `https://github.com/ahjolinna/AtropOS-Linux.git?subdir=grub#main` |
-| agama-products-atropos | `https://github.com/ahjolinna/AtropOS-Linux.git?subdir=products#main` |
-| agama-installer-atropos | `https://github.com/ahjolinna/AtropOS-Linux.git?subdir=installer#main` |
-| atychia | `https://github.com/ahjolinna/AtropOS-Linux.git?subdir=atychia#main` |
-| plymouth-theme-atropos | `https://github.com/ahjolinna/AtropOS-Linux.git?subdir=plymouth#main` |
-| plasma6-lookandfeel-atropos | `https://github.com/ahjolinna/AtropOS-Linux.git?subdir=splash#main` |
-| plasma6-theme-aether-dark | `https://github.com/ahjolinna/AtropOS-Linux.git?subdir=aether#main` |
-| atropos-wallpapers | `https://github.com/ahjolinna/AtropOS-Linux.git?subdir=wallpapers#main` |
-| zsh-autosuggestions | `https://github.com/ahjolinna/AtropOS-Linux.git?subdir=zsh-autosuggestions#main` |
-| zsh-syntax-highlighting | `https://github.com/ahjolinna/AtropOS-Linux.git?subdir=zsh-syntax-highlighting#main` |
-| zsh-history-substring-search | `https://github.com/ahjolinna/AtropOS-Linux.git?subdir=zsh-history-substring-search#main` |
-| zsh-completions | `https://github.com/ahjolinna/AtropOS-Linux.git?subdir=zsh-completions#main` |
-| plasma6-applet-atropos-assistant | `https://github.com/ahjolinna/AtropOS-Linux.git?subdir=assistant#main` |
-| atropos-vole | `https://github.com/ahjolinna/AtropOS-Linux.git?subdir=vole#main` |
+Set it on each package. Do not set it on the project: a project URL would
+also turn `docs`, `screenshots`, and `scripts` into packages.
+
+| Directory | OBS project | OBS package |
+|---|---|---|
+| aether | home:ahjolinna | aether |
+| assistant | home:ahjolinna | assistant |
+| atychia | home:ahjolinna | atychia |
+| check | home:ahjolinna | atropos-check |
+| grub | home:ahjolinna | grub |
+| installer | home:ahjolinna:images | agama-installer-AtropOS |
+| nvidia | home:ahjolinna | atropos-nvidia |
+| packagekit | home:ahjolinna | packagekit |
+| patterns | home:ahjolinna | patterns-atropos |
+| performance | home:ahjolinna | atropos-performance |
+| plasma6-login-manager | home:ahjolinna | plasma-login-manager |
+| plymouth | home:ahjolinna | plymouth |
+| products | home:ahjolinna:images | agama-products-atropos |
+| release | home:ahjolinna | atropos-release |
+| splash | home:ahjolinna | splash |
+| vole | home:ahjolinna | atropos-vole |
+| wallpapers | home:ahjolinna | wallpapers |
+| zsh-autosuggestions | home:ahjolinna | zsh-autosuggestions |
+| zsh-completions | home:ahjolinna | zsh-completions |
+| zsh-history-substring-search | home:ahjolinna | zsh-history-substring-search |
+| zsh-syntax-highlighting | home:ahjolinna | zsh-syntax-highlighting |
+
+`scripts/obs-sync.sh` has the same table. `scripts/validate-configs.sh`
+fails when a directory with a `.spec` or `.kiwi` file has no row there.
 
 Every package archive in this repository is in git, except
 `plasma6-login-manager`, which fetches its archive from the `_service`.
 
-## GitHub webhooks
+## How OBS hears about a push
 
-OBS does not poll git. One OBS token, bound to one package in
-`home:ahjolinna`, needs one webhook on
-https://github.com/ahjolinna/AtropOS-Linux
-(Settings, Webhooks, Add webhook). The 21 packages above need 21 webhooks.
-A push updates only the package whose token is in that webhook.
+OBS does not poll git. The **OBS sync** GitHub Actions workflow
+(`.github/workflows/obs-sync.yml`) runs on every push to `main`. It runs
+`scripts/obs-sync.sh`, which maps the directories the push changed to
+their packages and asks OBS to sync just those:
 
-The numeric id and the secret come from `osc token`. Do not put the
-secret in the URL, and do not use a GitHub token as the secret.
+    POST https://api.opensuse.org/trigger/runservice?project=PROJECT&package=PACKAGE
+    Authorization: Token OBS_TOKEN
 
-| Field | Value |
-|---|---|
-| Payload URL | `https://build.opensuse.org/trigger/webhook?id=TOKEN_ID` |
-| Content type | `application/x-www-form-urlencoded` |
-| Secret | that token's OBS secret string |
-| SSL verification | on |
-| Event | Just the push event |
+That is what `osc token --trigger` sends. A push that changes only
+`scripts`, `docs` or other directories without a package syncs nothing.
+A push to a new branch, or a forced push whose old commit is gone, syncs
+every package.
 
-`https://build.opensuse.org/trigger/workflow?id=` is the workflow
-endpoint. It needs a workflow token and `.obs/workflows.yml`. This
-repository has no workflow file, so that URL does not refresh a
-scmsync package.
+To sync by hand: Actions, OBS sync, Run workflow. Leave the field empty
+for every package, or name packages or directories, for example
+`assistant installer`. From a terminal:
+`osc service remoterun home:ahjolinna PACKAGE`.
 
-If GitHub shows the delivery and the package has no `_scmsync` update,
-run `osc service remoterun home:ahjolinna PACKAGE` once for that package.
+Check what a push would sync, without OBS:
+
+    scripts/obs-sync.sh --dry-run BEFORE AFTER
+
+### The token
+
+One `runservice` token that is not bound to a package serves every
+package, in both projects:
+
+    osc token --create --operation runservice
+
+Test it on one package:
+
+    osc token --trigger TOKEN_STRING --operation runservice home:ahjolinna assistant
+
+Store the token string as the repository secret `OBS_TOKEN`
+(`gh secret set OBS_TOKEN`, which asks for the value). Do not put it in a
+file in this repository.
+
+### Adding a package
+
+1. Create the package in OBS with its SCM Sync URL.
+2. Add a row to the table in `scripts/obs-sync.sh` and to the table above.
+3. Push. The workflow syncs it.
+
+No webhook and no new token are needed.
+
+## Why not one webhook per package
+
+That is how this started: one `runservice` token bound to each package,
+and one GitHub webhook to `https://build.opensuse.org/trigger/webhook?id=ID`
+for each token. GitHub allows at most 20 webhooks per event on a
+repository, so the 21st package (assistant) could not get one. Every push
+also sent all of them, so OBS synced every package for any change.
+
+OBS's own workflow integration (`.obs/workflows.yml` with a workflow
+token) needs only one webhook, but its documentation does not say that
+`trigger_services` updates a scmsync package. The SCM bridge chapter says
+"workflows inside of OBS are not working anymore or are limited". It also
+needs a GitHub token stored in OBS, and it would sync every package on
+every push.

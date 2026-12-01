@@ -1,0 +1,48 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+#
+# Sync the OBS packages a push to main changed. scripts/obs-sync.sh maps
+# directories to packages and explains why this replaces the per-package
+# webhooks. The OBS_TOKEN secret is a runservice token not bound to a
+# package: osc token --create --operation runservice
+# Run by hand (Actions, OBS sync, Run workflow) to sync every package, or
+# only the packages or directories named.
+name: OBS sync
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      packages:
+        description: "Packages or directories to sync, separated by spaces (empty: all)"
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+# One sync at a time, in push order. A later push does not cancel an
+# earlier one: each pushes different directories.
+concurrency:
+  group: obs-sync
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    # Forks have no OBS_TOKEN.
+    if: github.repository == 'ahjolinna/AtropOS-Linux'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # The whole history, so the push's "before" commit is here to diff.
+          fetch-depth: 0
+      - name: Trigger the changed packages
+        env:
+          OBS_TOKEN: ${{ secrets.OBS_TOKEN }}
+          EVENT: ${{ github.event_name }}
+          BEFORE: ${{ github.event.before }}
+          AFTER: ${{ github.sha }}
+          REQUESTED: ${{ inputs.packages }}
+        run: bash scripts/obs-sync.sh

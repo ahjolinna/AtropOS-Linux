@@ -867,6 +867,24 @@ if [[ -f $root/patterns/bash.bashrc.local ]] \
 else
     bad "mcfly hook or a shell helper failed to parse"
 fi
+# OBS learns of a push only through scripts/obs-sync.sh, run by the OBS sync
+# workflow. A packaging directory without a row there never reaches OBS.
+sync_rows=$("$root/scripts/obs-sync.sh" --list 2>/dev/null | awk '{ print $1 }')
+sync_missing=
+for spec in "$root"/*/*.spec "$root"/*/*.kiwi; do
+    [[ -e $spec ]] || continue
+    dir=$(basename "$(dirname "$spec")")
+    grep -qx -- "$dir" <<< "$sync_rows" || sync_missing="$sync_missing $dir"
+done
+if [[ -z $sync_missing ]] \
+    && grep -q '^        run: bash scripts/obs-sync.sh$' "$root/.github/workflows/obs-sync.yml" \
+    && grep -q 'OBS_TOKEN: ${{ secrets.OBS_TOKEN }}' "$root/.github/workflows/obs-sync.yml" \
+    && grep -q 'fetch-depth: 0' "$root/.github/workflows/obs-sync.yml" \
+    && bash -n "$root/scripts/obs-sync.sh"; then
+    ok "every packaging directory has a row in scripts/obs-sync.sh, and the workflow runs it"
+else
+    bad "OBS sync: no row in scripts/obs-sync.sh for:${sync_missing:- (rows fine)}, or the workflow does not run it"
+fi
 # 2026-12-01 review: root writes into the user's home, repairs written via
 # /tmp, the Firefox trigger, the USB root-disk check, network accounts in
 # the shell migration, and getpwuid in a PackageKit job thread.
