@@ -1,4 +1,13 @@
 -------------------------------------------------------------------
+Tue Dec 01 17:00:00 UTC 2026 - ahjolinna <ahjolinna@yahoo.com>
+
+- atropos-default-shell reads /etc/passwd instead of getent passwd.
+  getent also lists LDAP and SSSD accounts, which chsh cannot change,
+  so on such a machine the migration marker was never written and
+  every boot tried again.
+- Release 46. The repository already has 0.4.0-45.1.
+
+-------------------------------------------------------------------
 Tue Dec 01 08:00:00 UTC 2026 - ahjolinna <ahjolinna@yahoo.com>
 
 - Keep fewer root snapshots. snapper's installation helper writes
