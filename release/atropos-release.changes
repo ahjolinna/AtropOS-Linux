@@ -1,4 +1,16 @@
 -------------------------------------------------------------------
+Tue Dec 01 22:00:00 UTC 2026 - ahjolinna <ahjolinna@yahoo.com>
+
+- Add distribution-logos-AtropOS, a distribution-logos flavour with the
+  AtropOS crown. About this System showed the openSUSE MicroOS logo:
+  plasma6-branding-openSUSE points its LogoPath at distributor-logo,
+  and distribution-logos-openSUSE-icons links that to whichever flavour
+  is installed, which was MicroOS's. The new flavour obsoletes the
+  MicroOS one, so dup replaces it without a solver question.
+- Suggest distribution-logos-AtropOS instead of the MicroOS flavour.
+- Release 8. The repository already has 20261020-7.2.
+
+-------------------------------------------------------------------
 Sun Nov 08 02:00:00 UTC 2026 - ahjolinna <ahjolinna@yahoo.com>
 
 - Ship /usr/etc/zypp/zypp.conf.d/atropos-dup.conf, which sets

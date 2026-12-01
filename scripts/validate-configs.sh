@@ -513,6 +513,30 @@ else
     bad "AtropOS-release does not ship the dupAllowVendorChange drop-in"
 fi
 
+section "branding"
+# About this System shows distributor-logo, which distribution-logos-openSUSE-icons
+# links to the installed distribution-logos flavour: AtropOS's must replace
+# the MicroOS one in a non-interactive dup, and draw the crown of
+# products/AtropOS.svg.
+crown_d() { grep -o ' d="[^"]*"' "$1" | head -1; }
+if [[ -n $(crown_d "$root/products/AtropOS.svg") ]] \
+    && [[ $(crown_d "$root/release/AtropOS-logo.svg") == "$(crown_d "$root/products/AtropOS.svg")" ]] \
+    && [[ $(crown_d "$root/release/AtropOS-logo-symbolic.svg") == "$(crown_d "$root/products/AtropOS.svg")" ]] \
+    && [[ $(crown_d "$root/release/AtropOS-logo-touch.svg") == "$(crown_d "$root/products/AtropOS.svg")" ]]; then
+    ok "the distribution logos draw the crown of products/AtropOS.svg"
+else
+    bad "release/AtropOS-logo*.svg no longer match the crown in products/AtropOS.svg"
+fi
+logos_pkg=$(sed -n '/^%package -n distribution-logos-AtropOS$/,/^%description/p' "$root/release/atropos-release.spec")
+if grep -qx 'Provides:       distribution-logos' <<< "$logos_pkg" \
+    && grep -qx 'Conflicts:      distribution-logos' <<< "$logos_pkg" \
+    && grep -qx 'Obsoletes:      distribution-logos-openSUSE-MicroOS' <<< "$logos_pkg" \
+    && grep -qx 'Requires:       distribution-logos-AtropOS' "$root/patterns/patterns-atropos.spec" \
+    && ! grep -q '^Requires:.*distribution-logos-openSUSE' "$root/patterns/patterns-atropos.spec"; then
+    ok "distribution-logos-AtropOS replaces the MicroOS flavour, and the base pattern requires it"
+else
+    bad "distribution-logos-AtropOS lost its provides or obsoletes, or the pattern still requires an openSUSE flavour"
+fi
 section "boot command line"
 cmdline_file=$root/performance/00-atropos-cmdline.conf
 cmdline_line=$(grep -E '^[^#]' "$cmdline_file" | tr '\n' ' ')

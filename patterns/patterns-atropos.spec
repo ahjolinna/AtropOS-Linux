@@ -24,7 +24,7 @@
 
 Name:           patterns-atropos
 Version:        0.4.0
-Release:        46
+Release:        47
 Summary:        Patterns for AtropOS
 License:        MIT
 Group:          Metapackages
@@ -440,7 +440,9 @@ Requires:       kvantum-qt5
 Requires:       kvantum-manager
 Requires:       kvantum-themes
 Requires:       plasma6-branding-openSUSE
-Requires:       distribution-logos-openSUSE-MicroOS
+# The AtropOS crown as distributor-logo (About this System). It obsoletes
+# the MicroOS flavour this pattern required before.
+Requires:       distribution-logos-AtropOS
 Requires:       (gtk4-metatheme-breeze if gtk4)
 Requires:       (gtk2-metatheme-breeze if gtk2)
 Requires:       (gtk3-metatheme-breeze if gtk3)
