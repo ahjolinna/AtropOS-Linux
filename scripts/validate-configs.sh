@@ -867,6 +867,24 @@ if [[ -f $root/patterns/bash.bashrc.local ]] \
 else
     bad "mcfly hook or a shell helper failed to parse"
 fi
+# 2026-12-01 review: root writes into the user's home, repairs written via
+# /tmp, the Firefox trigger, the USB root-disk check, network accounts in
+# the shell migration, and getpwuid in a PackageKit job thread.
+if grep -q "runuser -u \"\$user\" -- /bin/sh -c 'umask 077; set -C; cat > \"\$1\"'" "$root/check/atropos-collect-logs" \
+    && ! grep -q 'chown "$user": "$home' "$root/check/atropos-collect-logs" \
+    && ! grep -q 'mktemp /tmp/atropos-check' "$root/check/atropos-check" \
+    && [[ $(grep -c 'commit_tmp "$tmp" "$file"' "$root/check/atropos-check") -eq 3 ]] \
+    && grep -q '^PathExists=/var/lib/flatpak/app/org.mozilla.firefox/current$' "$root/performance/atropos-configure-firefox.path" \
+    && grep -q 'lsblk -nsro NAME "$root"' "$root/performance/atropos-usb-dirty-pages" \
+    && ! grep -q 'df --output=source' "$root/performance/atropos-usb-dirty-pages" \
+    && grep -q '^done < /etc/passwd$' "$root/patterns/atropos-default-shell" \
+    && ! grep -q 'getent passwd' "$root/patterns/atropos-default-shell" \
+    && ! grep -q 'getpwuid (' "$root/packagekit/pk-backend-atropos.c" \
+    && grep -q 'getpwuid_r (uid, &pwd' "$root/packagekit/pk-backend-atropos.c"; then
+    ok "collect-logs writes as the user, check repairs keep mode and label, Firefox waits for the deploy, the USB root disk is found, local accounts only, getpwuid_r"
+else
+    bad "one of the 2026-12-01 review fixes is missing (collect-logs, atropos-check writers, Firefox path, USB root disk, default shell, getpwuid_r)"
+fi
 # performance/atropos-oomd.cil adds what selinux-policy-targeted lacks for
 # systemd-oomd to kill (bsc#1274560). Once a newer policy mentions the bug,
 # test without the module and drop it if the kills still work. A mention

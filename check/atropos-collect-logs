@@ -93,9 +93,22 @@ run network.txt nmcli general status
 run audio.txt aplay -l
 
 # Never collected: passwords, Wi-Fi keys, SSH keys and files in $home.
-tar -C "$work" --zstd -cf "$home/$name.tar.zst" "$name"
-chown "$user": "$home/$name.tar.zst" 2>/dev/null
-chmod 0600 "$home/$name.tar.zst"
+# Build the archive in the work directory, which only root can reach, and
+# let the user's own account write it into the home folder. Root writing
+# there followed a symlink planted at this predictable name: tar
+# overwrote the target, /etc/shadow say, and chown gave it to the user.
+# As the user, a symlink only reaches what the user can already write.
+# noclobber refuses an existing file or symlink, and umask 077 keeps the
+# archive private from the start.
+archive=$work/$name.tar.zst
+out=$home/$name.tar.zst
+tar -C "$work" --zstd -cf "$archive" "$name" || { echo "Could not create the archive." >&2; exit 1; }
+if [[ $user == root ]]; then
+    install -m 0600 "$archive" "$out" || { echo "Could not write $out." >&2; exit 1; }
+elif ! runuser -u "$user" -- /bin/sh -c 'umask 077; set -C; cat > "$1"' sh "$out" < "$archive"; then
+    echo "Could not write $out." >&2
+    exit 1
+fi
 
 echo
 echo "Saved $home/$name.tar.zst"

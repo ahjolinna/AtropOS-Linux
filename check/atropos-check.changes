@@ -1,4 +1,21 @@
 -------------------------------------------------------------------
+Tue Dec 01 17:00:00 UTC 2026 - ahjolinna <ahjolinna@yahoo.com>
+
+- atropos-collect-logs: build the archive in the root-only work
+  directory and let the user's account write it into the home folder,
+  with umask 077 and noclobber. Root wrote it there and ran chown on
+  the path, and both follow symlinks: a symlink planted at the
+  predictable name made tar overwrite /etc/shadow and chown give it to
+  the user. The archive was also world-readable until the chmod.
+- atropos-check: create the temporary file of a repair next to the
+  target instead of in /tmp, keep the old file's mode and owner (0644
+  for a new one), rename it into place and restorecon it. From /tmp,
+  mv kept mktemp's 0600 and the tmp label, so a repaired
+  /etc/xdg/discoverrc or baloofilerc could not be read by Discover or
+  Baloo, which run as the user.
+- Release 11. The repository already has 0.1.0-10.1.
+
+-------------------------------------------------------------------
 Sat Nov 07 18:00:00 UTC 2026 - ahjolinna <ahjolinna@yahoo.com>
 
 - Add atropos-collect-logs, adapted from KDE Linux's collect-logs. It
