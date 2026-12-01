@@ -35,6 +35,7 @@ check                         home:ahjolinna        atropos-check
 grub                          home:ahjolinna        grub
 installer                     home:ahjolinna:images agama-installer-AtropOS
 nvidia                        home:ahjolinna        atropos-nvidia
+otium                         home:ahjolinna        otium
 packagekit                    home:ahjolinna        packagekit
 patterns                      home:ahjolinna        patterns-atropos
 performance                   home:ahjolinna        atropos-performance

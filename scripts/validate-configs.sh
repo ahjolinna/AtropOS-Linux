@@ -36,7 +36,8 @@ for tarball in "$root"/aether/plasma6-theme-aether-dark-*.tar.xz \
                "$root"/splash/plasma6-lookandfeel-atropos-*.tar.xz \
                "$root"/atychia/atychia-*.tar.xz \
                "$root"/plymouth/plymouth-theme-atropos-*.tar.xz \
-               "$root"/vole/atropos-vole-*.tar.xz; do
+               "$root"/vole/atropos-vole-*.tar.xz \
+               "$root"/otium/otium-*.tar.xz; do
     [[ -f $tarball ]] || continue
     pkg=$(basename "$(dirname "$tarball")")
     mkdir -p "$src/$pkg"
@@ -972,6 +973,87 @@ elif diff -r "$vsrc" "$vole/src" >"$src/vole-diff.txt" 2>&1; then
     ok "the atropos-vole tarball is vole/src as it stands"
 else
     bad "the atropos-vole tarball is stale: $(head -n 3 "$src/vole-diff.txt" | tr '\n' ' ')"
+fi
+
+section "Break reminders"
+otium=$root/otium
+# As for vole: git has the tarball, otium/src is where it is edited.
+over=$(sed -n 's/^Version:[[:space:]]*//p' "$otium/otium.spec")
+osrc=$src/otium/otium-$over
+if [[ -d $osrc ]]; then
+    ok "otium-$over.tar.xz matches the spec version"
+else
+    bad "otium has no otium-$over.tar.xz to match its spec"
+fi
+# One bus name and path everywhere: the unit, D-Bus activation, otiumd, the
+# widget's activation service, and the spec's link that starts it.
+if grep -q '^BusName=org.atropos.Otium$' "$osrc/data/otium.service.in" \
+    && grep -q '^ExecStart=@OTIUM_LIBEXECDIR@/otiumd$' "$osrc/data/otium.service.in" \
+    && grep -q '^ConditionEnvironment=WAYLAND_DISPLAY$' "$osrc/data/otium.service.in" \
+    && grep -q '^Name=org.atropos.Otium$' "$osrc/data/org.atropos.Otium.service.in" \
+    && grep -q '^SystemdService=otium.service$' "$osrc/data/org.atropos.Otium.service.in" \
+    && grep -q 'ServiceName = QStringLiteral("org.atropos.Otium")' "$osrc/daemon/service.cpp" \
+    && grep -q 'ObjectPath = QStringLiteral("/Otium")' "$osrc/daemon/service.cpp" \
+    && grep -q '"X-Plasma-DBusActivationService": "org.atropos.Otium"' "$osrc/plasmoid/package/metadata.json" \
+    && grep -q '^ln -s ../otium.service %{buildroot}%{_userunitdir}/graphical-session.target.wants/otium.service$' "$otium/otium.spec"; then
+    ok "otium's unit, D-Bus activation, daemon and widget use one bus name"
+else
+    bad "otium's unit, D-Bus activation file, otiumd, widget metadata or wants link disagree"
+fi
+# Ordered after the target that wants it, so the target does not order
+# itself after otiumd: the pattern in systemd.special(7). Ordering after a
+# target that only wants the unit indirectly (plasma-workspace.target) is
+# the kde-baloo cycle.
+if grep -q '^PartOf=graphical-session.target$' "$osrc/data/otium.service.in" \
+    && grep -q '^After=graphical-session.target$' "$osrc/data/otium.service.in" \
+    && grep -q '^WantedBy=graphical-session.target$' "$osrc/data/otium.service.in" \
+    && ! grep -q '^[^#].*plasma-workspace.target' "$osrc/data/otium.service.in"; then
+    ok "otium.service is part of, ordered after and wanted by graphical-session.target"
+else
+    bad "otium.service lost the graphical-session.target pattern (see systemd.special(7))"
+fi
+# Every method the widget, the settings page and the KWin script call is a
+# scriptable slot of otiumd, and the script is installed where otiumd looks.
+otium_missing=
+for member in $(grep -o 'call("[A-Za-z]*"' "$osrc/plasmoid/package/contents/ui/OtiumService.qml" | cut -d'"' -f2 | sort -u) \
+              Reload SetActiveWindow; do
+    grep -q "Q_SCRIPTABLE .* $member(" "$osrc/daemon/service.h" || otium_missing="$otium_missing $member"
+done
+if [[ -z $otium_missing ]] \
+    && grep -q 'QStringLiteral("Reload")' "$osrc/kcm/otiumkcm.cpp" \
+    && grep -q '"org.atropos.Otium", "/Otium", "org.atropos.Otium", "SetActiveWindow"' "$osrc/data/kwin-activewindow.js" \
+    && grep -q 'QStringLiteral("otium/kwin-activewindow.js")' "$osrc/daemon/kwinscript.cpp" \
+    && grep -q 'install(FILES data/kwin-activewindow.js DESTINATION ${KDE_INSTALL_DATADIR}/otium)' "$osrc/CMakeLists.txt"; then
+    ok "otiumd exports every method its widget, settings page and KWin script call"
+else
+    bad "otium: D-Bus methods called but not exported:${otium_missing:- none}, or the KWin script path changed"
+fi
+# The otium command calls the same methods, and the spec ships it.
+otium_missing=
+for member in $(grep -o 'call(QStringLiteral("[A-Za-z]*")' "$osrc/tools/otium.cpp" | cut -d'"' -f2 | sort -u); do
+    grep -q "Q_SCRIPTABLE .* $member(" "$osrc/daemon/service.h" || otium_missing="$otium_missing $member"
+done
+if [[ -z $otium_missing ]] && grep -q '^%{_bindir}/otium$' "$otium/otium.spec"; then
+    ok "the otium command calls only methods otiumd exports, and the spec ships it"
+else
+    bad "otium command: methods not exported:${otium_missing:- none}, or %{_bindir}/otium is not in the spec"
+fi
+if python3 -c '
+import json, sys
+d = json.load(open(sys.argv[1]))
+assert d["X-KDE-System-Settings-Parent-Category"] == "workspace"
+' "$osrc/kcm/kcm_otium.json" 2>/dev/null \
+    && grep -q 'QStringLiteral("workspace")' "$osrc/tests/kcmtest.cpp"; then
+    ok "kcm_otium is under Workspace"
+else
+    bad "kcm_otium.json and kcmtest disagree on the category, or it is not Workspace"
+fi
+if [[ ! -d $otium/src ]]; then
+    skipped "otium/src is not here, so the tarball cannot be compared with it"
+elif diff -r "$osrc" "$otium/src" >"$src/otium-diff.txt" 2>&1; then
+    ok "the otium tarball is otium/src as it stands"
+else
+    bad "the otium tarball is stale: $(head -n 3 "$src/otium-diff.txt" | tr '\n' ' ')"
 fi
 
 section "PackageKit parser"

@@ -1,0 +1,39 @@
+-------------------------------------------------------------------
+Tue Dec  1 18:00:00 UTC 2026 - ahjolinna <ahjolinna@yahoo.com>
+
+- New package: break reminders for Plasma on Wayland, after the
+  ideas of Safe Eyes, written as a KDE daemon, system tray widget
+  and System Settings page. No Safe Eyes code.
+- otiumd keeps the schedule: a short break every 15 minutes, every
+  fifth one long, with a notification 10 seconds before. Breaks can
+  be strict, or allow Skip and Postpone, with a limit on how many in
+  a row. The schedule runs on CLOCK_BOOTTIME and is tested on a fake
+  clock during the build.
+- The break screen is one layer-shell surface per monitor on the
+  overlay layer, above panels and fullscreen windows, rebuilt when a
+  monitor comes or goes. It shows an exercise, a countdown, and Skip
+  and Postpone when allowed; Esc and Space work on the primary
+  screen after a short delay. At the top right, as on Safe Eyes'
+  break screen: Lock Now, Lock After Break (on by default for long
+  breaks) and Pause Media. A break that ends while the screen is
+  locked counts as time away, so the countdown does not run behind
+  the lock screen.
+- Idle time, the lock screen and sleep pause the countdown, and time
+  away as long as a break counts as one. A KWin script reports the
+  active window, so a break that falls due in a fullscreen game or
+  film, or while an app from the settings' list is active, is
+  skipped, as in Do Not Disturb. The list takes app IDs or window
+  classes with * wildcards, and "Add a Window…" picks one with
+  KWin's window picker.
+- The widget (org.atropos.otium) sits in the system tray: time to
+  the next break, take one now (also on a middle-click), pause for
+  30 minutes to until resumed, today's count. System Settings >
+  Workspace > Breaks has every setting and the exercise lists.
+- The otium command: --status (or --json), --take-break [--long],
+  --pause MINUTES, --resume, --skip, --postpone, --enable, --disable
+  and --settings, with Safe Eyes' option names.
+- A notification when a break ends: a sound by default, and a popup
+  with the time to the next break when switched on in the
+  notification settings. Today's counts survive a restart.
+- otium.service starts with the Plasma session, enabled for every
+  user by a static link; the settings page turns the breaks off.
