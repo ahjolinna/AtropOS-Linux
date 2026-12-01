@@ -1,0 +1,15 @@
+; SPDX-License-Identifier: GPL-2.0-or-later
+;
+; Let systemd-oomd kill. It runs as the systemd-oom user and kills a cgroup
+; by writing to its cgroup.kill, after setting a user.oomd_ooms xattr on it.
+; The cgroups belong to root (system.slice) or to the logged-in user, so
+; both writes need CAP_DAC_OVERRIDE, which systemd-oomd.service grants.
+;
+; openSUSE's selinux-policy-targeted (20261019) gives systemd_oomd_t only
+; the kill capability and read access to cgroup files. It has dontaudit
+; rules for both missing permissions (capability dac_override, and write
+; to cgroup_t files for every domain), so the denials were silent: oomd
+; logged "Marked ... for killing", and nothing was killed. With oomd's
+; domain permissive the kills worked.
+(allow systemd_oomd_t self (capability (dac_override)))
+(allow systemd_oomd_t cgroup_t (file (open write)))

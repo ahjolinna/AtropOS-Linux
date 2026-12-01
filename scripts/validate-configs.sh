@@ -412,6 +412,29 @@ if grep -q '^w /sys/fs/btrfs/\*/allocation/data/dynamic_reclaim - - - - 1$' "$pe
 else
     bad "one of the Bazzite or CachyOS tweaks is missing from its file or the spec"
 fi
+# openSUSE's systemd-default-settings turns off memory accounting and
+# user@ delegation. Without them systemd-oomd cannot kill in the session.
+perf=$root/performance
+if grep -q '^DefaultMemoryAccounting=yes$' "$perf/80-atropos-accounting.conf" \
+    && ! grep -q '^DefaultMemoryAccounting=' "$perf/00-atropos-system.conf" \
+    && grep -q '^Delegate=pids memory cpu$' "$perf/80-atropos-user-service.conf" \
+    && grep -q '^ManagedOOMMemoryPressure=kill$' "$perf/80-atropos-user-service.conf" \
+    && ! grep -q '^ManagedOOMMemoryPressure=' "$perf/00-atropos-user-oom.conf" \
+    && grep -q '^ManagedOOMSwap=kill$' "$perf/00-atropos-user-oom.conf" \
+    && grep -q '^ManagedOOMPreference=avoid$' "$perf/80-atropos-session-oom.conf" \
+    && grep -q 'system.conf.d/80-atropos-accounting.conf$' "$perf/atropos-performance.spec" \
+    && grep -q '_unitdir}/user@.service.d/80-atropos.conf$' "$perf/atropos-performance.spec" \
+    && grep -q 'for unit in plasma-kwin_wayland plasma-ksmserver dbus-broker; do' "$perf/atropos-performance.spec" \
+    && grep -q '_userunitdir}/dbus-broker.service.d/80-atropos-oomd.conf$' "$perf/atropos-performance.spec" \
+    && bash -n "$root/scripts/test-oomd-preference.sh" \
+    && grep -q '^(allow systemd_oomd_t self (capability (dac_override)))$' "$perf/atropos-oomd.cil" \
+    && grep -q '^(allow systemd_oomd_t cgroup_t (file (open write)))$' "$perf/atropos-oomd.cil" \
+    && grep -q 'semodule -n -s targeted -X 200 -i %{_datadir}/selinux/packages/targeted/atropos-oomd.cil' "$perf/atropos-performance.spec" \
+    && grep -q 'semodule -n -X 200 -s targeted -r atropos-oomd' "$perf/atropos-performance.spec"; then
+    ok "memory accounting and user@ delegation are back, oomd may kill under SELinux, and it avoids KWin, ksmserver and the session bus"
+else
+    bad "memory accounting, user@ delegation, the oomd SELinux module, or the session OOM preferences are missing"
+fi
 bootloader=$root/performance/atropos-bootloader
 boot_body=$(grep -v '^[[:space:]]*#' "$bootloader" || true)
 if [[ -x $bootloader ]] \

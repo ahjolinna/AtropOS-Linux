@@ -9,7 +9,7 @@
 
 Name:           atropos-performance
 Version:        0.4.0
-Release:        25
+Release:        26
 Summary:        AtropOS desktop performance defaults
 License:        (GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL) AND Apache-2.0 AND ISC AND CC0-1.0 AND GPL-3.0-or-later AND GPL-2.0-or-later AND LGPL-2.0-or-later
 Group:          System/Base
@@ -105,6 +105,10 @@ Source78:       atropos-fstab-noatime
 Source79:       atropos-btrfs-reclaim.conf
 Source80:       61-atropos-writeback-limits.rules
 Source81:       30-atropos-amdgpu.conf
+Source82:       80-atropos-accounting.conf
+Source83:       80-atropos-user-service.conf
+Source84:       80-atropos-session-oom.conf
+Source85:       atropos-oomd.cil
 Requires:       zram-generator
 Requires:       flatpak
 Requires:       systemd-experimental
@@ -166,6 +170,13 @@ Hold Space to open it. Ark is an RPM, not a seeded Flatpak.
 install -D -m 0644 %{SOURCE0} %{buildroot}%{_sysconfdir}/sysctl.d/11-atropos-performance.conf
 install -D -m 0644 %{SOURCE1} %{buildroot}%{_prefix}/lib/systemd/zram-generator.conf.d/00-atropos.conf
 install -D -m 0644 %{SOURCE2} %{buildroot}%{_prefix}/lib/systemd/system.conf.d/00-atropos.conf
+install -D -m 0644 %{SOURCE82} %{buildroot}%{_prefix}/lib/systemd/system.conf.d/80-atropos-accounting.conf
+install -D -m 0644 %{SOURCE83} %{buildroot}%{_unitdir}/user@.service.d/80-atropos.conf
+install -D -m 0644 %{SOURCE85} %{buildroot}%{_datadir}/selinux/packages/targeted/atropos-oomd.cil
+# The session units that end the session when killed. See the file.
+for unit in plasma-kwin_wayland plasma-ksmserver dbus-broker; do
+    install -D -m 0644 %{SOURCE84} %{buildroot}%{_userunitdir}/$unit.service.d/80-atropos-oomd.conf
+done
 install -D -m 0644 %{SOURCE3} %{buildroot}%{_prefix}/lib/systemd/user.conf.d/00-atropos.conf
 install -D -m 0644 %{SOURCE4} %{buildroot}%{_prefix}/lib/systemd/journald.conf.d/00-atropos.conf
 install -D -m 0644 %{SOURCE5} %{buildroot}%{_prefix}/lib/systemd/system-preset/80-atropos.preset
@@ -336,6 +347,34 @@ fi
 if [ "$1" -eq 0 ] && [ -x /usr/bin/systemctl ]; then
     systemctl --no-reload preset transactional-update.timer >/dev/null 2>&1 || :
 fi
+# Remove the systemd-oomd SELinux module on erase, as
+# %%selinux_modules_uninstall does.
+if [ "$1" -eq 0 ] && [ -x /usr/sbin/semodule ]; then
+    [ -e /etc/selinux/config ] && . /etc/selinux/config
+    if [ "${SELINUXTYPE:-}" = targeted ]; then
+        /usr/sbin/semodule -n -X 200 -s targeted -r atropos-oomd >/dev/null 2>&1 || :
+        if [ -x /usr/sbin/selinuxenabled ] && /usr/sbin/selinuxenabled \
+            && [ -z "${TRANSACTIONAL_UPDATE:-}" ]; then
+            /usr/sbin/load_policy || :
+        fi
+    fi
+fi
+
+# The SELinux module that lets systemd-oomd kill (atropos-oomd.cil explains
+# it). The same steps as %%selinux_modules_install, without the
+# %%selinux_requires dependencies: the base pattern already requires the
+# SELinux stack. %%posttrans and not %%post, because semodule comes from
+# policycoreutils, which a fresh install may lay down after this package.
+# Inside transactional-update the new snapshot loads the policy at boot.
+%posttrans
+[ -e /etc/selinux/config ] && . /etc/selinux/config
+if [ "${SELINUXTYPE:-}" = targeted ] && [ -x /usr/sbin/semodule ]; then
+    /usr/sbin/semodule -n -s targeted -X 200 -i %{_datadir}/selinux/packages/targeted/atropos-oomd.cil || :
+    if [ -x /usr/sbin/selinuxenabled ] && /usr/sbin/selinuxenabled \
+        && [ -z "${TRANSACTIONAL_UPDATE:-}" ]; then
+        /usr/sbin/load_policy || :
+    fi
+fi
 
 %files
 %dir %{_sysconfdir}/sysctl.d
@@ -347,6 +386,19 @@ fi
 %{_prefix}/lib/systemd/zram-generator.conf.d/00-atropos.conf
 %dir %{_prefix}/lib/systemd/system.conf.d
 %{_prefix}/lib/systemd/system.conf.d/00-atropos.conf
+%{_prefix}/lib/systemd/system.conf.d/80-atropos-accounting.conf
+%dir %{_unitdir}/user@.service.d
+%{_unitdir}/user@.service.d/80-atropos.conf
+%dir %{_datadir}/selinux
+%dir %{_datadir}/selinux/packages
+%dir %{_datadir}/selinux/packages/targeted
+%{_datadir}/selinux/packages/targeted/atropos-oomd.cil
+%dir %{_userunitdir}/plasma-kwin_wayland.service.d
+%{_userunitdir}/plasma-kwin_wayland.service.d/80-atropos-oomd.conf
+%dir %{_userunitdir}/plasma-ksmserver.service.d
+%{_userunitdir}/plasma-ksmserver.service.d/80-atropos-oomd.conf
+%dir %{_userunitdir}/dbus-broker.service.d
+%{_userunitdir}/dbus-broker.service.d/80-atropos-oomd.conf
 %dir %{_prefix}/lib/systemd/user.conf.d
 %{_prefix}/lib/systemd/user.conf.d/00-atropos.conf
 %dir %{_prefix}/lib/systemd/journald.conf.d

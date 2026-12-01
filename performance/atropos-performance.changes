@@ -1,4 +1,39 @@
 -------------------------------------------------------------------
+Tue Dec 01 15:00:00 UTC 2026 - ahjolinna <ahjolinna@yahoo.com>
+
+- Turn memory accounting back on for every unit.
+  systemd-default-settings sets DefaultMemoryAccounting=no in
+  system.conf.d/20-defaults-SUSE.conf, and the
+  DefaultMemoryAccounting=yes of 00-atropos.conf sorted before it and
+  lost. It moves to 80-atropos-accounting.conf.
+- Delegate the pids, memory and cpu controllers to user@.service again,
+  as upstream systemd does. systemd-default-settings resets Delegate=,
+  so the user manager had only pids: KDE's MemoryHigh, CPUWeight and
+  IOWeight on baloo and other background units did nothing, and app
+  cgroups had no memory.current. systemd-oomd skips a candidate without
+  it, so the user.slice rules could see pressure in the session but
+  not kill anything in it.
+- Watch memory pressure on user@.service at 40% instead of on
+  user.slice, which keeps the swap rule. systemd-oomd honors a user
+  unit's ManagedOOMPreference= only when the watched cgroup has the same
+  owner, and user.slice belongs to root.
+- Give KWin, ksmserver and the session bus ManagedOOMPreference=avoid.
+  None of them restarts, and losing one ends the session. The
+  preference is on these leaf units, not on session.slice: systemd-oomd
+  only kills leaf cgroups and a slice's preference does not carry down.
+- Ship atropos-oomd.cil, an SELinux module that lets systemd-oomd
+  kill. selinux-policy-targeted gives systemd_oomd_t neither
+  capability dac_override nor write access to cgroup files, and
+  dontaudit rules hide both denials: oomd logged "Marked ... for
+  killing" and killed nothing, in the session or in system.slice. It
+  runs as the systemd-oom user and writes cgroup.kill and an xattr on
+  cgroups that root or the logged-in user owns. The posttrans
+  scriptlet installs the module the way selinux-policy's install macro
+  does, without new dependencies, and postun removes it on erase.
+- The changes apply from the next boot and login.
+- Release 26. The repository already has 0.4.0-21.1.
+
+-------------------------------------------------------------------
 Tue Dec 01 14:00:00 UTC 2026 - ahjolinna <ahjolinna@yahoo.com>
 
 - From Bazzite: turn on btrfs dynamic_reclaim and periodic_reclaim for
