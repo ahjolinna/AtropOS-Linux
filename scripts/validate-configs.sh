@@ -698,6 +698,18 @@ if grep -q '%{_sysconfdir}/sysctl.d/11-atropos-performance.conf' "$perf/atropos-
 else
     bad "one of the 2026-11-07 review fixes is missing (sysctl, ssh-agent, Firefox, overlay, Flatpak retry, powertop, atychia, plymouth, installer)"
 fi
+# Without discard in crypttab, dm-crypt drops TRIM and fstrim.timer never
+# reaches an encrypted SSD. The post script edits only the target given.
+post_tmp=$(mktemp -d)
+mkdir -p "$post_tmp/etc"
+printf '%s\n' 'cr_root UUID=0 none x-initrd.attach' > "$post_tmp/etc/crypttab"
+ATROPOS_TARGET=$post_tmp bash "$root/installer/atropos-agama-post" >/dev/null 2>&1
+if grep -qx 'cr_root UUID=0 none x-initrd.attach,discard' "$post_tmp/etc/crypttab"; then
+    ok "the installer adds discard to /etc/crypttab, so TRIM reaches an encrypted SSD"
+else
+    bad "atropos-agama-post does not add discard to /etc/crypttab"
+fi
+rm -rf "$post_tmp"
 if grep -q '^UseOfflineUpdates=false$' "$root/packagekit/discoverrc" \
     && grep -q '^Sources=flathub$' "$root/packagekit/discoverrc" \
     && grep -q '^currentApplicationBackend=flatpak-backend$' "$root/packagekit/discoverrc"; then

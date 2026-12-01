@@ -89,6 +89,9 @@ storage:
       # subvol=@system, or nodev. discard, noatime, autodefrag, and
       # nodatacow are not set. A nodatacow mount option would turn
       # compression off. /var stays NoCOW through copy_on_write: false.
+      # btrfs turns on discard=async by itself where the device passes
+      # TRIM. Under LUKS that needs discard in /etc/crypttab, which
+      # installer/atropos-agama-post adds; Agama has no option for it.
       mount_options:
         - compress=zstd:-4
         - lazytime

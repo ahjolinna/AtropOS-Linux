@@ -1,8 +1,9 @@
 #!/bin/bash
 # Agama post-installation script for AtropOS. Agama runs it after the
 # bootloader and /etc/fstab are written and before the target at /mnt is
-# unmounted (scripts.post with chroot false). It only edits two files on
-# the target and always exits 0: a failure here must not fail the install.
+# unmounted (scripts.post with chroot false). It only edits three files
+# on the target and always exits 0: a failure here must not fail the
+# install.
 #
 # 1. The product's mount options for "/" (compress=zstd:-4, lazytime) do
 #    not reach /etc/fstab. Add them to the root line.
@@ -13,6 +14,17 @@
 #    Drop those. sdbootutil adds the right root= itself. The entry made
 #    during install keeps the old line; entries made by the first update
 #    use this file.
+# 3. Agama writes /etc/crypttab without discard, so dm-crypt drops TRIM
+#    and the weekly fstrim.timer never reaches an encrypted SSD. Add
+#    discard to each line. Someone holding the disk can then see which
+#    blocks are free, but not what the used ones contain. The initrd
+#    embeds crypttab, and the one built during install does not have
+#    it yet. sdbootutil builds new initrds when it enrolls the TPM2
+#    (it edits crypttab, so it does not reuse them) and on the next
+#    kernel update. fstrim trims all free space on every run, so that
+#    delay costs nothing. A crypttab that sdbootutil already tracks is
+#    left alone: a changed file makes it ask for the volume key to
+#    predict PCR 15 again.
 # SPDX-License-Identifier: GPL-2.0-or-later
 
 set -u
@@ -74,6 +86,31 @@ fix_cmdline() {
     log "kernel command line: ${kept[*]}"
 }
 
+fix_crypttab() {
+    local file=$target/etc/crypttab tmp line name dev key opts
+    [[ -f $file ]] || { log "no $file, nothing is encrypted"; return 0; }
+    if grep -q 'tpm2-measure-pcr=yes' "$file" \
+        || [[ -e $target/var/lib/sdbootutil/crypttab.sha1 ]]; then
+        log "sdbootutil already tracks $file, discard not added"
+        return 0
+    fi
+    tmp=$(mktemp) || return 0
+    # A file with no newline at the end still has a last entry
+    while IFS= read -r line || [[ -n $line ]]; do
+        read -r name dev key opts <<< "$line"
+        if [[ -z $name || $name == '#'* || -z $dev || ,$opts, == *,discard,* ]]; then
+            printf '%s\n' "$line" >> "$tmp"
+            continue
+        fi
+        # With an empty key field the options would be read as the key
+        printf '%s %s %s %s\n' "$name" "$dev" "${key:-none}" "${opts:+$opts,}discard" >> "$tmp"
+    done < "$file"
+    cat "$tmp" > "$file" \
+        && log "crypttab: $(awk '$1 !~ /^#/ && NF { printf "%s%s %s", sep, $1, $4; sep = "; " }' "$file")"
+    rm -f "$tmp"
+}
+
 fix_fstab
 fix_cmdline
+fix_crypttab
 exit 0

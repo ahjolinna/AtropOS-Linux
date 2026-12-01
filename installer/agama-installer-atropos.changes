@@ -1,4 +1,17 @@
 -------------------------------------------------------------------
+Tue Dec 01 11:00:00 UTC 2026 - ahjolinna <ahjolinna@yahoo.com>
+
+- Add discard to every line of the target's /etc/crypttab in
+  atropos-agama-post. Agama opens LUKS without it, so dm-crypt dropped
+  TRIM and the weekly fstrim.timer never reached an encrypted SSD.
+  Someone holding the disk can see which blocks are free, but not what
+  the used ones contain. The initrd built during install does not have
+  it yet; sdbootutil builds new initrds when it enrolls the TPM2 and on
+  the next kernel update, and fstrim trims all free space on each run.
+  A crypttab that sdbootutil already tracks is left alone, since a
+  changed file makes it ask for the volume key to predict PCR 15.
+
+-------------------------------------------------------------------
 Tue Nov 10 01:30:00 UTC 2026 - ahjolinna <ahjolinna@yahoo.com>
 
 - Stop downloading the NVIDIA open driver into the Offline image during
