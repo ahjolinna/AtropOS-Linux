@@ -9,7 +9,7 @@
 
 Name:           atropos-performance
 Version:        0.4.0
-Release:        23
+Release:        24
 Summary:        AtropOS desktop performance defaults
 License:        (GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL) AND Apache-2.0 AND ISC AND CC0-1.0 AND GPL-3.0-or-later AND GPL-2.0-or-later AND LGPL-2.0-or-later
 Group:          System/Base
@@ -101,6 +101,7 @@ Source74:       50-blacklist-rndis.conf
 Source75:       atropos-seed-flatpaks.timer
 Source76:       60-atropos-shader-cache.conf
 Source77:       atropos-thp.conf
+Source78:       atropos-fstab-noatime
 Requires:       zram-generator
 Requires:       flatpak
 Requires:       systemd-experimental
@@ -166,6 +167,7 @@ install -D -m 0644 %{SOURCE3} %{buildroot}%{_prefix}/lib/systemd/user.conf.d/00-
 install -D -m 0644 %{SOURCE4} %{buildroot}%{_prefix}/lib/systemd/journald.conf.d/00-atropos.conf
 install -D -m 0644 %{SOURCE5} %{buildroot}%{_prefix}/lib/systemd/system-preset/80-atropos.preset
 install -D -m 0755 %{SOURCE6} %{buildroot}%{_libexecdir}/atropos-seed-flatpaks
+install -D -m 0755 %{SOURCE78} %{buildroot}%{_libexecdir}/atropos-fstab-noatime
 install -D -m 0644 %{SOURCE7} %{buildroot}%{_unitdir}/atropos-seed-flatpaks.service
 install -D -m 0644 %{SOURCE75} %{buildroot}%{_unitdir}/atropos-seed-flatpaks.timer
 install -D -m 0644 %{SOURCE8} %{buildroot}%{_datadir}/atropos/flatpak-preinstall.txt
@@ -306,6 +308,16 @@ if [ ! -e /.kconfig ] && [ ! -e /.profile ]; then
     fi
 fi
 
+# Once, on the upgrade from a release without noatime. New installs get it
+# from atropos-agama-post, which runs the same script on the target. Not on
+# every upgrade, so a noatime someone removes stays removed. Inside
+# transactional-update this edits the new snapshot's /etc/fstab, used from
+# the next boot.
+%triggerpostun -- atropos-performance < 0.4.0-24
+if [ -x %{_libexecdir}/atropos-fstab-noatime ]; then
+    %{_libexecdir}/atropos-fstab-noatime /etc/fstab || :
+fi
+
 %preun
 %service_del_preun atropos-seed-flatpaks.service atropos-seed-flatpaks.timer atropos-powertop.service atropos-iw-set-regdomain.path atropos-configure-firefox.path atropos-hide-system-disk.service atropos-formcard-overlay.service atropos-bootloader-show.service atropos-bootloader-hide.service
 if [ "$1" -eq 0 ] && [ -x /usr/bin/systemctl ]; then
@@ -341,6 +353,7 @@ fi
 %dir %{_prefix}/lib/systemd/system/user.slice.d
 %{_prefix}/lib/systemd/system/user.slice.d/00-atropos.conf
 %{_libexecdir}/atropos-seed-flatpaks
+%{_libexecdir}/atropos-fstab-noatime
 %{_unitdir}/atropos-seed-flatpaks.service
 %{_unitdir}/atropos-seed-flatpaks.timer
 %{_unitdir}/atropos-powertop.service

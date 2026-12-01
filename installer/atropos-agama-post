@@ -25,6 +25,10 @@
 #    delay costs nothing. A crypttab that sdbootutil already tracks is
 #    left alone: a changed file makes it ask for the volume key to
 #    predict PCR 15 again.
+# 4. Add noatime to every btrfs line in /etc/fstab. It is a per-mount
+#    flag, so the product's mount options could not carry it to the
+#    subvolume lines. The target's atropos-fstab-noatime does it, the
+#    same script that adds it to existing installs on upgrade.
 # SPDX-License-Identifier: GPL-2.0-or-later
 
 set -u
@@ -110,7 +114,15 @@ fix_crypttab() {
     rm -f "$tmp"
 }
 
+fix_atime() {
+    local script=$target/usr/libexec/atropos-fstab-noatime
+    [[ -x $script ]] || { log "no $script, noatime not added"; return 0; }
+    "$script" "$target/etc/fstab" || true
+    log "btrfs mount options: $(awk '$3 == "btrfs" { printf "%s%s %s", sep, $2, $4; sep = "; " }' "$target/etc/fstab" 2>/dev/null)"
+}
+
 fix_fstab
 fix_cmdline
 fix_crypttab
+fix_atime
 exit 0

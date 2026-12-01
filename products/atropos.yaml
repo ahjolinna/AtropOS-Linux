@@ -86,9 +86,11 @@ storage:
       # compress=zstd:-4 is the fast zstd level (kernel 6.15 and later;
       # kernel-longterm is 6.18). lazytime delays timestamp writes.
       # read_only below still mounts / as ro. Do not copy KDE Linux rw,
-      # subvol=@system, or nodev. discard, noatime, autodefrag, and
-      # nodatacow are not set. A nodatacow mount option would turn
-      # compression off. /var stays NoCOW through copy_on_write: false.
+      # subvol=@system, or nodev. discard, autodefrag, and nodatacow
+      # are not set. A nodatacow mount option would turn compression
+      # off. /var stays NoCOW through copy_on_write: false. noatime is
+      # a per-mount flag that these options would only put on the /
+      # line; installer/atropos-agama-post adds it to every btrfs line.
       # btrfs turns on discard=async by itself where the device passes
       # TRIM. Under LUKS that needs discard in /etc/crypttab, which
       # installer/atropos-agama-post adds; Agama has no option for it.

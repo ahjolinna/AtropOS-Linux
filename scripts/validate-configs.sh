@@ -725,6 +725,27 @@ else
     bad "atropos-agama-post does not add discard to /etc/crypttab"
 fi
 rm -rf "$post_tmp"
+# noatime: every btrfs line, explicit atime choices and other lines kept,
+# for new installs (the post script runs the target's copy) and once on
+# upgrade (the trigger).
+atime_tmp=$(mktemp -d)
+mkdir -p "$atime_tmp/etc" "$atime_tmp/usr/libexec"
+cp "$root/performance/atropos-fstab-noatime" "$atime_tmp/usr/libexec/"
+chmod +x "$atime_tmp/usr/libexec/atropos-fstab-noatime"
+printf '%s\n' '/dev/mapper/cr_root / btrfs ro=vfs,compress=zstd:-4,lazytime 0 0' \
+    '/dev/mapper/cr_root  /home  btrfs  subvol=/@/home  0  0' \
+    'UUID=1 /keep btrfs relatime 0 0' '/etc /etc none bind,x-initrd.mount 0 0' > "$atime_tmp/etc/fstab"
+ATROPOS_TARGET=$atime_tmp bash "$root/installer/atropos-agama-post" >/dev/null 2>&1
+if [[ "$(cat "$atime_tmp/etc/fstab")" == "$(printf '%s\n' '/dev/mapper/cr_root / btrfs ro=vfs,compress=zstd:-4,lazytime,noatime 0 0' \
+        '/dev/mapper/cr_root  /home  btrfs  subvol=/@/home,noatime  0  0' \
+        'UUID=1 /keep btrfs relatime 0 0' '/etc /etc none bind,x-initrd.mount 0 0')" ]] \
+    && grep -q '^%triggerpostun -- atropos-performance < 0.4.0-24$' "$root/performance/atropos-performance.spec" \
+    && grep -q '%{_libexecdir}/atropos-fstab-noatime$' "$root/performance/atropos-performance.spec"; then
+    ok "btrfs mounts get noatime on install and once on upgrade"
+else
+    bad "atropos-fstab-noatime, its upgrade trigger, or the installer step is wrong"
+fi
+rm -rf "$atime_tmp"
 if grep -q '^UseOfflineUpdates=false$' "$root/packagekit/discoverrc" \
     && grep -q '^Sources=flathub$' "$root/packagekit/discoverrc" \
     && grep -q '^currentApplicationBackend=flatpak-backend$' "$root/packagekit/discoverrc"; then

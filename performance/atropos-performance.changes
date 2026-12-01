@@ -1,4 +1,19 @@
 -------------------------------------------------------------------
+Tue Dec 01 13:00:00 UTC 2026 - ahjolinna <ahjolinna@yahoo.com>
+
+- Mount btrfs with noatime, from Omarchy 4.6. With the relatime
+  default, the first read of a changed file and a read a day later
+  write its access time, and on btrfs that copies a metadata block that
+  a snapshot may still share. noatime is a per-mount flag, so
+  atropos-fstab-noatime adds it to every btrfs line in /etc/fstab. A
+  line that already names an access-time option, a bind mount and
+  other file systems are left alone, and each line keeps its spacing.
+- Run it once, on the upgrade from an older release, through a
+  trigger, so a noatime someone removes stays removed. It takes effect
+  from the next boot. atropos-agama-post runs it for new installs.
+- Release 24. The repository already has 0.4.0-21.1.
+
+-------------------------------------------------------------------
 Tue Dec 01 12:00:00 UTC 2026 - ahjolinna <ahjolinna@yahoo.com>
 
 - From Omarchy 4.6: raise the Mesa and NVIDIA shader caches from the

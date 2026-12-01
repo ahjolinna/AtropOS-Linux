@@ -1,4 +1,13 @@
 -------------------------------------------------------------------
+Tue Dec 01 13:00:00 UTC 2026 - ahjolinna <ahjolinna@yahoo.com>
+
+- Add noatime to every btrfs line of the target's /etc/fstab in
+  atropos-agama-post, through the target's atropos-fstab-noatime from
+  atropos-performance 0.4.0-24. It is a per-mount flag, so the
+  product's mount options would only have put it on the / line. A
+  target without the script keeps its fstab and the log says so.
+
+-------------------------------------------------------------------
 Tue Dec 01 11:00:00 UTC 2026 - ahjolinna <ahjolinna@yahoo.com>
 
 - Add discard to every line of the target's /etc/crypttab in
