@@ -10,6 +10,7 @@
 ; rules for both missing permissions (capability dac_override, and write
 ; to cgroup_t files for every domain), so the denials were silent: oomd
 ; logged "Marked ... for killing", and nothing was killed. With oomd's
-; domain permissive the kills worked.
+; domain permissive the kills worked. Known to SUSE as bsc#1274560: drop
+; this module once selinux-policy-targeted allows it.
 (allow systemd_oomd_t self (capability (dac_override)))
 (allow systemd_oomd_t cgroup_t (file (open write)))

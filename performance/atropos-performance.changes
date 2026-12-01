@@ -30,6 +30,7 @@ Tue Dec 01 15:00:00 UTC 2026 - ahjolinna <ahjolinna@yahoo.com>
   cgroups that root or the logged-in user owns. The posttrans
   scriptlet installs the module the way selinux-policy's install macro
   does, without new dependencies, and postun removes it on erase.
+  Drop it once selinux-policy-targeted is fixed (bsc#1274560).
 - The changes apply from the next boot and login.
 - Release 26. The repository already has 0.4.0-21.1.
 
