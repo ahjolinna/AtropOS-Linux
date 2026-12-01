@@ -12,7 +12,7 @@
 
 Name:           plasma6-applet-atropos-assistant
 Version:        0.1
-Release:        1
+Release:        2
 Summary:        Local AI assistant for Plasma, running Inkling 2 Mini
 License:        GPL-2.0-or-later
 Group:          System/GUI/KDE

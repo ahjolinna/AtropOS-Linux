@@ -1,4 +1,20 @@
 -------------------------------------------------------------------
+Tue Dec 01 17:00:00 UTC 2026 - ahjolinna <ahjolinna@yahoo.com>
+
+- Give each account its own model server port, 18080 plus the UID
+  modulo 1000, in atropos-assistant-server and the service. With one
+  fixed port, a second user's server could not bind, and that user's
+  widget talked to the first user's model. server.conf still overrides
+  it.
+- atropos-assistant-server does not start when something already
+  answers on its port. The ExecStartPost health check took that other
+  server's answer for its own.
+- atropos-assistant-setup takes a lock, so the widget's Download and a
+  run in a terminal do not write the same .part files and fail the
+  checksum.
+- Release 2.
+
+-------------------------------------------------------------------
 Sat Nov 21 21:14:45 UTC 2026 - ahjolinna <ahjolinna@yahoo.com>
 
 - Initial package, 0.1. Chat with Inkling 2 Mini from a Plasma 6
