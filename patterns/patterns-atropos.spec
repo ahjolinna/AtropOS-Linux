@@ -24,7 +24,7 @@
 
 Name:           patterns-atropos
 Version:        0.4.0
-Release:        44
+Release:        45
 Summary:        Patterns for AtropOS
 License:        MIT
 Group:          Metapackages
@@ -709,6 +709,21 @@ if [ ! -e /.kconfig ] && [ ! -e /.profile ] \
     && [ ! -e /etc/selinux/.autorelabel ]; then
     mkdir -p /etc/selinux
     : > /etc/selinux/.autorelabel
+fi
+# snapper's installation helper writes NUMBER_LIMIT="2-10" and
+# NUMBER_LIMIT_IMPORTANT="4-10". On a read-only root,
+# transactional-update marks every old root snapshot important, so up
+# to 10 of them stay. Each one has a boot menu entry per kernel, and its
+# initrds fill the 1 GB ESP. Keep 3 old roots, or 2 when the quota
+# limits are reached, next to the one in use. Only the installer's
+# values are replaced, so a config set by hand is left alone. Agama
+# writes these values after the packages are installed, so a new
+# install gets the change from the next update of this package.
+conf=/etc/snapper/configs/root
+if [ -f "$conf" ] && grep -Eq '^NUMBER_LIMIT(_IMPORTANT)?="(2|4)-10"$' "$conf"; then
+    sed -i -e 's/^NUMBER_LIMIT="2-10"$/NUMBER_LIMIT="2-3"/' \
+        -e 's/^NUMBER_LIMIT_IMPORTANT="4-10"$/NUMBER_LIMIT_IMPORTANT="2-3"/' "$conf" || :
+    [ ! -x /usr/sbin/restorecon ] || /usr/sbin/restorecon "$conf" || :
 fi
 
 %files base

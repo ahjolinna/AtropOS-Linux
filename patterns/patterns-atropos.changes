@@ -1,4 +1,18 @@
 -------------------------------------------------------------------
+Tue Dec 01 08:00:00 UTC 2026 - ahjolinna <ahjolinna@yahoo.com>
+
+- Keep fewer root snapshots. snapper's installation helper writes
+  NUMBER_LIMIT="2-10" and NUMBER_LIMIT_IMPORTANT="4-10", and on a
+  read-only root transactional-update marks every old root snapshot
+  important, so up to 10 stayed. Each has a boot menu entry per kernel
+  and its own initrds on the 1 GB ESP. %post base sets both limits to
+  "2-3": the root in use and 3 older ones, or 2 when the quota limits
+  are reached. Only the installer's values are replaced. Agama writes
+  them after the packages, so a new install gets the change from the
+  next update of this package.
+- Release 45. The repository already has 0.4.0-44.1.
+
+-------------------------------------------------------------------
 Tue Dec 01 05:00:00 UTC 2026 - ahjolinna <ahjolinna@yahoo.com>
 
 - Suggest atropos-vole in patterns-atropos-base: Endgame Gear wireless
