@@ -1,4 +1,30 @@
 -------------------------------------------------------------------
+Mon Nov 30 16:00:00 UTC 2026 - ahjolinna <ahjolinna@yahoo.com>
+
+- Keep RPMs out of Discover search. libzypp-plugin-appdata wrote the
+  distro AppStream catalog to /var/cache/swcatalog after every zypper
+  refresh that fetched new metadata, so deleting it once was not
+  enough: a check that fetched new update-slowroll metadata on
+  2026-11-29 wrote it again 16 seconds later. This package now provides
+  appstream-provider, which discover6-backend-packagekit requires, and
+  obsoletes the plugin. A tmpfiles.d rule removes the old catalog at
+  boot.
+- Show progress from the start of an update. Discover's bar stayed
+  empty through the new snapshot, the solve and zypper's parallel
+  downloads, which print no count: 72 seconds of the 2026-11-21
+  update. Downloads now count zypper's finished files against its
+  summary, so the bar moves from the first one. Discover ignores the
+  percentage while the snapshot is made and the update is solved.
+- Move the System updates row during an update. Discover fills that
+  row only from ItemProgress, which was never sent. The row now
+  follows every step, from the moment the update starts.
+- Report Discover's progress on its scale. Discover shows half of a
+  Download percentage and 50 plus half of an Update percentage, so the
+  bar jumped from 25 to 75 when installing began. Installing now
+  starts again from 0.
+- Release 20. The repository already has 0.1.0-19.1.
+
+-------------------------------------------------------------------
 Mon Nov 09 22:00:00 UTC 2026 - ahjolinna <ahjolinna@yahoo.com>
 
 - Show Discover's restart page after an update. Discover sets its

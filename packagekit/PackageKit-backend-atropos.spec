@@ -6,7 +6,7 @@
 
 Name:           PackageKit-backend-atropos
 Version:        0.1.0
-Release:        19
+Release:        20
 Summary:        PackageKit backend that stages AtropOS updates
 License:        GPL-2.0-or-later
 Group:          System/Packages
@@ -20,6 +20,7 @@ Source0:        pk-backend-atropos.c
 Source1:        atropos-packagekit.conf
 Source2:        atropos-offline-update.conf
 Source3:        discoverrc
+Source4:        atropos-swcatalog.conf
 Requires:       PackageKit
 Requires:       transactional-update
 Requires:       zypper
@@ -29,6 +30,13 @@ Requires:       glib2-tools
 Requires:       util-linux
 Provides:       PackageKit-backend
 Conflicts:      PackageKit-backend-zypp
+# discover6-backend-packagekit requires appstream-provider, which only
+# libzypp-plugin-appdata provides. That plugin rewrites the distro
+# AppStream catalog after every zypper refresh, and Discover search then
+# lists RPMs beside Flathub. This package keeps Discover's PackageKit
+# backend for system updates and removes the plugin.
+Provides:       appstream-provider
+Obsoletes:      libzypp-plugin-appdata
 
 %description
 PackageKit backend used by Discover on AtropOS. Checking for updates runs
@@ -41,6 +49,9 @@ then, and a later check does not send another.
 Resolve reports installed packages and staged updates from the last
 check, so Discover can open. Installing or removing individual RPM
 packages is refused. Flatpak updates stay on Discover's Flatpak backend.
+The distro AppStream catalog is not installed, so Discover search lists
+Flatpaks. During an update, Discover's bar and the System updates row
+follow the snapshot, the download and the install.
 A failed update names the file conflict, the missing dependency, the
 package file that was not published yet, or an ERROR: line from the
 snapshot tools. Snapshot cleanup is not the reason shown in Discover.
@@ -66,6 +77,7 @@ install -D -m 0755 libpk_backend_atropos.so %{buildroot}%{_libdir}/packagekit-ba
 install -D -m 0644 %{SOURCE1} %{buildroot}%{_unitdir}/packagekit.service.d/atropos.conf
 install -D -m 0644 %{SOURCE2} %{buildroot}%{_unitdir}/packagekit-offline-update.service.d/atropos.conf
 install -D -m 0644 %{SOURCE3} %{buildroot}%{_sysconfdir}/xdg/discoverrc
+install -D -m 0644 %{SOURCE4} %{buildroot}%{_tmpfilesdir}/atropos-swcatalog.conf
 
 %post
 # transactional-update runs this scriptlet in the new snapshot while
@@ -89,5 +101,6 @@ fi
 %dir %{_unitdir}/packagekit-offline-update.service.d
 %{_unitdir}/packagekit-offline-update.service.d/atropos.conf
 %config(noreplace) %{_sysconfdir}/xdg/discoverrc
+%{_tmpfilesdir}/atropos-swcatalog.conf
 
 %changelog

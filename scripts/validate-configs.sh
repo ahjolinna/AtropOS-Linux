@@ -671,6 +671,24 @@ if grep -q '^UseOfflineUpdates=false$' "$root/packagekit/discoverrc" \
 else
     bad "Discover is not set to Flathub"
 fi
+pks=$root/packagekit/PackageKit-backend-atropos.spec
+# discover6-backend-packagekit requires appstream-provider. Its only other
+# provider, libzypp-plugin-appdata, writes the distro catalog on refresh.
+if grep -q '^Provides:[[:space:]]*appstream-provider$' "$pks" \
+    && grep -q '^Obsoletes:[[:space:]]*libzypp-plugin-appdata$' "$pks" \
+    && grep -q '^R /var/cache/swcatalog/xml$' "$root/packagekit/atropos-swcatalog.conf" \
+    && grep -q '%{_tmpfilesdir}/atropos-swcatalog.conf' "$pks"; then
+    ok "Discover search has no distro AppStream catalog"
+else
+    bad "libzypp-plugin-appdata is not replaced, or the catalog is not cleared at boot"
+fi
+# Discover moves the System updates row only on ItemProgress.
+if grep -q 'pk_backend_job_set_item_progress (job, run->item_id' "$pk" \
+    && grep -q 'run_command (job, argv, &dup, 0, package_id)' "$pk"; then
+    ok "the System updates row shows update progress"
+else
+    bad "the update sends no progress for the System updates row"
+fi
 if grep -q '/usr/libexec/atychia-as-root' "$src/atychia/atychia-0.19/src/atychiad/main.cpp" \
     && ! grep -q 'u"pkexec"' "$src/atychia/atychia-0.19/src/atychiad/main.cpp" \
     && bash -n "$root/atychia/atychia-as-root" \

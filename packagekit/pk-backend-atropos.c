@@ -7,7 +7,8 @@
  * leaves the running system alone until the next reboot. While that
  * snapshot waits, a check returns no packages and asks for a reboot, and
  * the user who started the update is notified once. RestartSchedule
- * puts Discover's update page on its Restart screen.
+ * puts Discover's update page on its Restart screen. Progress during the
+ * update is read from transactional-update's output (Update progress).
  *
  * Discover cannot cancel a check, so each check command has a time limit.
  *
@@ -60,6 +61,7 @@ void pk_backend_job_error_code (PkBackendJob *job, PkErrorEnum code, const gchar
 void pk_backend_job_set_status (PkBackendJob *job, PkStatusEnum status);
 void pk_backend_job_set_allow_cancel (PkBackendJob *job, gboolean allow_cancel);
 void pk_backend_job_set_percentage (PkBackendJob *job, guint percentage);
+void pk_backend_job_set_item_progress (PkBackendJob *job, const gchar *package_id, PkStatusEnum status, guint percentage);
 gboolean pk_backend_job_is_cancelled (PkBackendJob *job);
 guint pk_backend_job_get_uid (PkBackendJob *job);
 typedef void (*PkBackendJobThreadFunc) (PkBackendJob *job, GVariant *params, gpointer user_data);
@@ -153,6 +155,14 @@ child_set_pgroup (gpointer unused)
 		_exit (127);
 }
 
+/* The steps of transactional-update dup, in the order they run. */
+typedef enum {
+	ATROPOS_PHASE_PREPARE,	/* new snapshot, repositories, solving */
+	ATROPOS_PHASE_DOWNLOAD,
+	ATROPOS_PHASE_INSTALL,
+	ATROPOS_PHASE_CLOSE,	/* zypper returned; the snapshot is being closed */
+} AtroposPhase;
+
 typedef struct {
 	gchar *output;		/* stdout only. The dry-run XML is parsed from this. */
 	gchar *stderr_text;	/* failure text. Not part of the XML document. */
@@ -161,9 +171,13 @@ typedef struct {
 	gboolean timed_out;	/* stopped at the check time limit */
 	gchar *error;		/* spawn failure. The child never ran. */
 	GString *line;		/* output after the last newline */
-	guint percentage;	/* last value sent. It never goes down. */
-	gboolean installing;	/* rpm has started in the snapshot */
 	gboolean committed;	/* zypper is done. Only snapshot steps remain. */
+	/* Update progress. Only an update sets item_id; a check reports none. */
+	const gchar *item_id;	/* Discover's System updates row */
+	AtroposPhase phase;
+	guint overall;		/* 0-100 for the whole update. It never goes down. */
+	guint expected;		/* packages to download, from zypper's summary */
+	guint preloaded;	/* "Preloading: ... [done]" lines so far */
 } AtroposRun;
 
 static void
@@ -177,60 +191,215 @@ atropos_run_clear (AtroposRun *run)
 	run->error = NULL;
 }
 
+/*
+ * Update progress
+ *
+ * Discover reads a PackageKit percentage only while the status is
+ * Download, where it shows half of it (0-50), or Update, where it shows
+ * 50 plus half of it (50-100). Other statuses leave its bar where it was.
+ * The System updates row moves only with ItemProgress for that row.
+ *
+ * So an update keeps one figure from 0 to 100. The row gets it as it is.
+ * The job percentage is twice the figure until installing starts, and
+ * twice what is past 50 after that. PackageKit accepts that drop only
+ * from 101 (unknown), so installing starts by sending 101.
+ *
+ *     0-10   preparing: snapshot opened, zypper started, installed
+ *            packages read, the upgrade computed
+ *    10-50   downloading: zypper preloads packages in parallel with no
+ *            count, so its [done] lines are counted against its summary,
+ *            then its (n/N) Retrieving lines
+ *    50-95   installing: zypper's (n/N) Installing, Removing, Cleaning up
+ *    95-100  closing the snapshot and making it the default
+ *
+ * Preparing took 18 seconds and preloading 54 in the 2026-11-21 update.
+ * Before this, both showed an empty bar.
+ */
+#define ATROPOS_PREPARE_END 10
+#define ATROPOS_DOWNLOAD_END 50
+#define ATROPOS_INSTALL_END 95
+
 static void
-set_progress (PkBackendJob *job, AtroposRun *run, guint percentage)
+advance (PkBackendJob *job, AtroposRun *run, guint overall)
 {
-	/* PackageKit rejects a percentage that goes down. */
-	if (percentage > 100 || percentage <= run->percentage)
+	PkStatusEnum item_status;
+	guint percentage;
+
+	if (overall > 100 || overall <= run->overall)
 		return;
-	run->percentage = percentage;
+	run->overall = overall;
+	if (run->phase < ATROPOS_PHASE_INSTALL) {
+		percentage = MIN (overall, ATROPOS_DOWNLOAD_END) * 2;
+		item_status = run->phase == ATROPOS_PHASE_PREPARE ?
+			PK_STATUS_ENUM_SETUP : PK_STATUS_ENUM_DOWNLOAD;
+	} else {
+		percentage = (MAX (overall, ATROPOS_DOWNLOAD_END) - ATROPOS_DOWNLOAD_END) * 2;
+		item_status = run->phase == ATROPOS_PHASE_INSTALL ?
+			PK_STATUS_ENUM_UPDATE : PK_STATUS_ENUM_COMMIT;
+	}
 	pk_backend_job_set_percentage (job, percentage);
+	pk_backend_job_set_item_progress (job, run->item_id, item_status, overall);
+}
+
+static void
+enter_phase (PkBackendJob *job, AtroposRun *run, AtroposPhase phase, PkStatusEnum status)
+{
+	/* The status goes first: Discover reads it when the percentage changes. */
+	pk_backend_job_set_status (job, status);
+	if (phase == ATROPOS_PHASE_INSTALL && run->phase < ATROPOS_PHASE_INSTALL)
+		pk_backend_job_set_percentage (job, ATROPOS_PERCENTAGE_INVALID);
+	run->phase = phase;
+}
+
+/* (n/N) anywhere in the line. Installs print it as "( 12/292)". */
+static gboolean
+line_count (const gchar *line, guint *done, guint *total)
+{
+	const gchar *p;
+
+	for (p = line; (p = strchr (p, '(')) != NULL; p++) {
+		if (sscanf (p, "(%u/%u)", done, total) == 2 && *total > 0 && *done <= *total)
+			return TRUE;
+	}
+	return FALSE;
 }
 
 /*
- * zypper counts downloads and installs separately, each from 1 to N.
- * Downloads fill 0-50 and installs 50-100, so the bar only moves forward.
- * Once zypper has returned after installing, transactional-update is
- * closing the snapshot and setting the default. A kill then can leave a
- * half-finished snapshot, so Cancel is turned off.
+ * zypper's summary, e.g. "745 packages to upgrade, 14 to downgrade,
+ * 25 new, 1 to remove." Upgrades, downgrades, new packages and
+ * reinstalls are downloaded. Vendor and architecture changes are also
+ * counted as upgrades or downgrades, and removals download nothing.
+ * Returns FALSE for any other line.
+ */
+static gboolean
+summary_downloads (const gchar *line, guint *count)
+{
+	gchar **parts;
+	gboolean known = FALSE;
+	guint sum = 0;
+	guint i;
+
+	if (!g_ascii_isdigit (line[0]) || !g_str_has_suffix (line, "."))
+		return FALSE;
+	parts = g_strsplit (line, ", ", -1);
+	for (i = 0; parts[i] != NULL; i++) {
+		guint n = 0;
+
+		if (sscanf (parts[i], "%u", &n) != 1) {
+			known = FALSE;
+			break;
+		}
+		if (strstr (parts[i], " vendor") != NULL || strstr (parts[i], " arch") != NULL ||
+		    strstr (parts[i], " source") != NULL || strstr (parts[i], " to remove") != NULL) {
+			known = TRUE;
+		} else if (strstr (parts[i], " to upgrade") != NULL ||
+			   strstr (parts[i], " to downgrade") != NULL ||
+			   strstr (parts[i], " new") != NULL ||
+			   strstr (parts[i], " to reinstall") != NULL ||
+			   strstr (parts[i], " to re-install") != NULL) {
+			known = TRUE;
+			sum += n;
+		} else {
+			known = FALSE;
+			break;
+		}
+	}
+	g_strfreev (parts);
+	if (known)
+		*count = sum;
+	return known;
+}
+
+static void
+note_prepare_line (PkBackendJob *job, AtroposRun *run, const gchar *line)
+{
+	guint expected = 0;
+
+	if (g_str_has_prefix (line, "ID: ")) {
+		advance (job, run, 3);	/* tukit made the new snapshot */
+	} else if (g_str_has_prefix (line, "Executing `zypper")) {
+		pk_backend_job_set_status (job, PK_STATUS_ENUM_REFRESH_CACHE);
+		advance (job, run, 4);
+	} else if (g_str_has_prefix (line, "Reading installed packages")) {
+		advance (job, run, 6);
+	} else if (g_str_has_prefix (line, "Computing distribution upgrade")) {
+		pk_backend_job_set_status (job, PK_STATUS_ENUM_DEP_RESOLVE);
+		advance (job, run, 7);
+	} else if (summary_downloads (line, &expected)) {
+		run->expected = expected;
+		advance (job, run, 9);
+	} else if (g_str_has_prefix (line, "Continue?")) {
+		enter_phase (job, run, ATROPOS_PHASE_DOWNLOAD, PK_STATUS_ENUM_DOWNLOAD);
+		advance (job, run, ATROPOS_PREPARE_END);
+	}
+}
+
+/*
+ * The steps are read from transactional-update's output, which
+ * run_command keeps in the C locale. Once zypper has returned after
+ * installing, transactional-update is closing the snapshot and setting
+ * the default. A kill then can leave a half-finished snapshot, so Cancel
+ * is turned off.
  */
 static void
 note_line (PkBackendJob *job, AtroposRun *run, const gchar *line)
 {
-	const gchar *p;
+	const guint span = ATROPOS_DOWNLOAD_END - ATROPOS_PREPARE_END;
 	gboolean install;
 	gboolean download;
+	guint done = 0;
+	guint total = 0;
 
-	if (run->installing && strstr (line, "Application returned with exit status") != NULL) {
+	if (run->item_id == NULL)
+		return;
+	if (run->phase == ATROPOS_PHASE_CLOSE) {
+		if (strstr (line, "New default snapshot is") != NULL)
+			advance (job, run, 100);
+		return;
+	}
+	if (run->phase == ATROPOS_PHASE_INSTALL &&
+	    strstr (line, "Application returned with exit status") != NULL) {
 		run->committed = TRUE;
 		pk_backend_job_set_allow_cancel (job, FALSE);
+		enter_phase (job, run, ATROPOS_PHASE_CLOSE, PK_STATUS_ENUM_COMMIT);
+		advance (job, run, ATROPOS_INSTALL_END + 1);
 		return;
 	}
+
 	install = strstr (line, "Installing:") != NULL || strstr (line, "Removing:") != NULL ||
 		strstr (line, "Cleaning up:") != NULL;
-	download = !install && (strstr (line, "Retrieving") != NULL ||
-				strstr (line, "Downloading") != NULL ||
-				strstr (line, "Preloading") != NULL ||
-				g_str_has_prefix (line, "In cache"));
-	if (!install && !download)
+	/* "Retrieving repository 'x' metadata" is zypper refreshing, not a download. */
+	download = !install &&
+		((g_str_has_prefix (line, "Retrieving") &&
+		  !g_str_has_prefix (line, "Retrieving repository")) ||
+		 g_str_has_prefix (line, "Preloading") || g_str_has_prefix (line, "In cache"));
+
+	if (install) {
+		if (run->phase < ATROPOS_PHASE_INSTALL)
+			enter_phase (job, run, ATROPOS_PHASE_INSTALL, PK_STATUS_ENUM_UPDATE);
+		if (line_count (line, &done, &total))
+			advance (job, run, ATROPOS_DOWNLOAD_END +
+				 (done * (ATROPOS_INSTALL_END - ATROPOS_DOWNLOAD_END)) / total);
 		return;
-	if (install && !run->installing) {
-		run->installing = TRUE;
-		pk_backend_job_set_status (job, PK_STATUS_ENUM_UPDATE);
-	} else if (download && !run->installing) {
-		pk_backend_job_set_status (job, PK_STATUS_ENUM_DOWNLOAD);
 	}
-
-	for (p = line; (p = strchr (p, '(')) != NULL; p++) {
-		guint done = 0;
-		guint total = 0;
-
-		if (sscanf (p, "(%u/%u)", &done, &total) == 2 && total > 0 && done <= total) {
-			guint half = (done * 50) / total;
-
-			set_progress (job, run, install ? 50 + half : half);
-			break;
-		}
+	if (!download) {
+		if (run->phase == ATROPOS_PHASE_PREPARE)
+			note_prepare_line (job, run, line);
+		return;
+	}
+	if (run->phase == ATROPOS_PHASE_PREPARE) {
+		enter_phase (job, run, ATROPOS_PHASE_DOWNLOAD, PK_STATUS_ENUM_DOWNLOAD);
+		advance (job, run, ATROPOS_PREPARE_END);
+	}
+	if (run->phase != ATROPOS_PHASE_DOWNLOAD)
+		return;
+	if (g_str_has_prefix (line, "Preloading: ") && strstr (line, "[done]") != NULL) {
+		run->preloaded++;
+		if (run->expected > 0)
+			advance (job, run, ATROPOS_PREPARE_END +
+				 (MIN (run->preloaded, run->expected) * span) / run->expected);
+	} else if (line_count (line, &done, &total)) {
+		advance (job, run, ATROPOS_PREPARE_END + (done * span) / total);
 	}
 }
 
@@ -277,9 +446,14 @@ read_pipe (gint fd, GString *buf, PkBackendJob *job, AtroposRun *run, gboolean *
 		*eof = TRUE;
 }
 
-/* timeout_secs 0 means no limit. A timeout stops the command like Cancel. */
+/*
+ * timeout_secs 0 means no limit. A timeout stops the command like Cancel.
+ * item_id is set only for the update: progress is then read from the
+ * output and sent for that row.
+ */
 static gboolean
-run_command (PkBackendJob *job, gchar **argv, AtroposRun *run, guint timeout_secs)
+run_command (PkBackendJob *job, gchar **argv, AtroposRun *run, guint timeout_secs,
+	     const gchar *item_id)
 {
 	GPid pid = 0;
 	gint out_fd = -1;
@@ -298,6 +472,7 @@ run_command (PkBackendJob *job, gchar **argv, AtroposRun *run, guint timeout_sec
 
 	memset (run, 0, sizeof *run);
 	run->exit_code = -1;
+	run->item_id = item_id;
 	pk_backend_job_set_allow_cancel (job, TRUE);
 	pk_backend_job_set_percentage (job, ATROPOS_PERCENTAGE_INVALID);
 
@@ -332,6 +507,9 @@ run_command (PkBackendJob *job, gchar **argv, AtroposRun *run, guint timeout_sec
 	}
 	if (setpgid (pid, pid) != 0 && errno != EACCES)
 		g_debug ("setpgid: %s", g_strerror (errno));
+	/* The row shows the update has started before the snapshot exists. */
+	if (item_id != NULL)
+		advance (job, run, 1);
 	if (timeout_secs > 0)
 		deadline = g_get_monotonic_time () + (gint64) timeout_secs * G_USEC_PER_SEC;
 
@@ -1690,7 +1868,7 @@ collect_updates (PkBackendJob *job, PkBackend *backend, GPtrArray **pkgs_out)
 		fail_job (job, PK_ERROR_ENUM_TRANSACTION_CANCELLED, "Cancelled");
 		return FALSE;
 	}
-	if (!run_command (job, refresh_argv, &refresh, ATROPOS_CHECK_TIMEOUT_SECS)) {
+	if (!run_command (job, refresh_argv, &refresh, ATROPOS_CHECK_TIMEOUT_SECS, NULL)) {
 		fail_check (job, backend, &refresh);
 		atropos_run_clear (&refresh);
 		return FALSE;
@@ -1698,7 +1876,7 @@ collect_updates (PkBackendJob *job, PkBackend *backend, GPtrArray **pkgs_out)
 	atropos_run_clear (&refresh);
 
 	pk_backend_job_set_status (job, PK_STATUS_ENUM_QUERY);
-	if (!run_command (job, dup_argv, &dup, ATROPOS_CHECK_TIMEOUT_SECS)) {
+	if (!run_command (job, dup_argv, &dup, ATROPOS_CHECK_TIMEOUT_SECS, NULL)) {
 		/* The dry run refreshes the openSUSE service, so it can stall too. */
 		if (dup.timed_out)
 			fail_check (job, backend, &dup);
@@ -2294,7 +2472,7 @@ cached_rpm_qa (PkBackendJob *job, gboolean *cancelled)
 	if (text != NULL)
 		return text;
 
-	if (!run_command (job, rpm_argv, &rpm, 0)) {
+	if (!run_command (job, rpm_argv, &rpm, 0, NULL)) {
 		*cancelled = rpm.cancelled;
 		atropos_run_clear (&rpm);
 		return NULL;
@@ -2448,8 +2626,9 @@ update_thread (PkBackendJob *job, GVariant *params, gpointer user_data)
 	 */
 	pk_backend_job_package (job, PK_INFO_ENUM_UPDATING, package_id,
 				"Installing the update into a new snapshot");
-	pk_backend_job_set_status (job, PK_STATUS_ENUM_UPDATE);
-	if (!run_command (job, argv, &dup, 0)) {
+	/* Download and Update follow from the output. See "Update progress". */
+	pk_backend_job_set_status (job, PK_STATUS_ENUM_SETUP);
+	if (!run_command (job, argv, &dup, 0, package_id)) {
 		fail_command (job, &dup);
 		atropos_run_clear (&dup);
 		g_free (owned_id);
@@ -2523,11 +2702,57 @@ void pk_backend_job_error_code (PkBackendJob *job, PkErrorEnum code, const gchar
 	test_error_text = g_strdup_vprintf (details, args);
 	va_end (args);
 }
-void pk_backend_job_set_status (PkBackendJob *job, PkStatusEnum status) { (void) job; (void) status; }
 static gboolean test_allow_cancel = TRUE;
-static guint test_percentage;
+static PkStatusEnum test_status;
+static guint test_percentage = ATROPOS_PERCENTAGE_INVALID;
+static guint test_percentage_refused;	/* drops PackageKit would refuse */
+static gint test_discover = -1;		/* Discover's update bar, -1 before any value */
+static guint test_discover_drops;
+static guint test_item;
+static PkStatusEnum test_item_status;
+static guint test_item_calls;
+void pk_backend_job_set_status (PkBackendJob *job, PkStatusEnum status) { (void) job; test_status = status; }
 void pk_backend_job_set_allow_cancel (PkBackendJob *job, gboolean allow_cancel) { (void) job; test_allow_cancel = allow_cancel; }
-void pk_backend_job_set_percentage (PkBackendJob *job, guint percentage) { (void) job; test_percentage = percentage; }
+/*
+ * PackageKit 1.4.0 refuses a drop unless the last value was 100 or 101.
+ * Discover 6.8 ignores values over 100 and reads the rest by status
+ * (percentageWithStatus in PackageKitUpdater.cpp).
+ */
+void
+pk_backend_job_set_percentage (PkBackendJob *job, guint percentage)
+{
+	gint shown = -1;
+
+	(void) job;
+	if (percentage == test_percentage)
+		return;
+	if (percentage < 100 && test_percentage < 100 && percentage < test_percentage) {
+		test_percentage_refused++;
+		return;
+	}
+	test_percentage = percentage;
+	if (percentage > 100)
+		return;
+	if (test_status == PK_STATUS_ENUM_DOWNLOAD)
+		shown = percentage / 2;
+	else if (test_status == PK_STATUS_ENUM_UPDATE || test_status == PK_STATUS_ENUM_INSTALL)
+		shown = (100 + percentage) / 2;
+	if (shown < 0)
+		return;
+	if (shown < test_discover)
+		test_discover_drops++;
+	test_discover = shown;
+}
+void
+pk_backend_job_set_item_progress (PkBackendJob *job, const gchar *package_id, PkStatusEnum status, guint percentage)
+{
+	(void) job;
+	if (package_id == NULL || percentage > 100 || percentage < test_item)
+		test_discover_drops++;
+	test_item = percentage;
+	test_item_status = status;
+	test_item_calls++;
+}
 gboolean pk_backend_job_thread_create (PkBackendJob *job, PkBackendJobThreadFunc func, gpointer user_data, GDestroyNotify destroy_func) { func (job, NULL, user_data); if (destroy_func != NULL) destroy_func (user_data); return TRUE; }
 static gboolean test_online = TRUE;
 gboolean pk_backend_is_online (PkBackend *backend) { (void) backend; return test_online; }
@@ -2841,22 +3066,126 @@ main (void)
 		g_string_free (long_log, TRUE);
 	}
 	{
-		/* Progress only moves forward, and Cancel stops after zypper returns. */
+		/*
+		 * The 2026-11-21 update from transactional-update.log, four
+		 * packages instead of 292. The row and Discover's bar move
+		 * from the start, never go back, and Cancel stops once zypper
+		 * returns.
+		 */
+		const gchar *steps[] = {
+			"transactional-update 6.1.3 started\n"
+			"Separate /var detected.\n"
+			"Using snapshot 18 as base for new snapshot 19.\n",
+			"ID: 19\n"
+			"Transaction completed.\n",
+			"Executing `zypper -R /tmp/transactional-update-qWmvjv --gpg-auto-import-keys --no-cd dup -y --auto-agree-with-product-licenses`:\n"
+			"Refreshing service 'openSUSE'.\n"
+			"Retrieving repository 'update-slowroll' metadata [.done]\n"
+			"Loading repository data...\n"
+			"Reading installed packages...\n",
+			"Computing distribution upgrade...\n"
+			"The following 4 packages are going to be upgraded:\n"
+			"breeze6-cursors glibc kwayland6 plasma6-workspace-wallpapers\n"
+			"4 packages to upgrade.\n"
+			"Package download size:   596.5 MiB\n"
+			"Continue? [y/n/v/...? shows all options] (y): y\n",
+			"Preloading Packages [..\n"
+			"Preloading: glibc-2.44-4.1.x86_64.rpm [done]\n"
+			".\n"
+			"Preloading: kwayland6-6.8.3-1.x86_64.rpm [Error: \"The requested URL returned error: 404\", trying next mirror.]\n",
+			"Preloading: kwayland6-6.8.3-1.x86_64.rpm [done]\n",
+			"Preloading: breeze6-cursors-6.8.3-1.1.noarch.rpm [done]\n"
+			"Preloading: plasma6-workspace-wallpapers-6.8.3-1.1.noarch.rpm [done]\n"
+			".done]\n",
+			"Retrieving: breeze6-cursors-6.8.3-1.1.noarch (update-slowroll) (1/4),   1.4 MiB\n"
+			"Retrieving: glibc-2.44-4.1.x86_64 (update-slowroll) (2/4),   2.2 MiB\n"
+			"Retrieving: kwayland6-6.8.3-1.x86_64 (update-slowroll) (3/4),  23.9 KiB\n"
+			"Retrieving: plasma6-workspace-wallpapers-6.8.3-1.1.noarch (update-slowroll) (4/4), 294.0 MiB\n"
+			"Verifying [...........done]\n"
+			"Preparing [...done]\n",
+			"(  1/4) Installing: glibc-2.44-4.1.x86_64 [..done]\n"
+			"(  1/4) Executing postin script for: glibc-2.44-4.1.x86_64 [..done]\n",
+			"(  2/4) Installing: kwayland6-6.8.3-1.x86_64 [..done]\n"
+			"(  3/4) Installing: breeze6-cursors-6.8.3-1.1.noarch [..done]\n"
+			"(  4/4) Installing: plasma6-workspace-wallpapers-6.8.3-1.1.noarch [..done]\n"
+			"(4/4) Cleaning up: glibc-2.43-1.1.x86_64 [..done]\n",
+			"Application returned with exit status 0.\n"
+			"Executing `zypper -R /tmp/transactional-update-gRIlRC -n purge-kernels`:\n"
+			"Reading installed packages...\n"
+			"Application returned with exit status 0.\n",
+			"New default snapshot is #19 (/.snapshots/19/snapshot).\n"
+			"transactional-update finished\n",
+		};
+		/* The row at the start and after each step. Preloading counts 1, 2 then 4 of 4. */
+		const guint row[] = { 1, 1, 3, 6, 10, 20, 30, 50, 50, 61, 95, 96, 100 };
 		AtroposRun run;
-		guint after_download;
+		guint i;
 
 		memset (&run, 0, sizeof run);
-		note_output (NULL, &run, "Retrieving: a (repo-oss) (1/2), 1 KiB\nRetrieving: b (repo-oss) (2/", FALSE);
-		note_output (NULL, &run, "2), 1 KiB\n", FALSE);
-		after_download = test_percentage;
-		note_output (NULL, &run, "( 1/2) Installing: a [..done]\n", FALSE);
-		if (after_download != 50 || test_percentage != 75 || !test_allow_cancel) {
-			g_printerr ("progress mapping failed: %u then %u\n", after_download, test_percentage);
+		run.item_id = "System updates;pending;noarch;slowroll";
+		test_status = PK_STATUS_ENUM_SETUP;
+		test_percentage = ATROPOS_PERCENTAGE_INVALID;
+		advance (NULL, &run, 1);
+		for (i = 0; i < G_N_ELEMENTS (steps); i++) {
+			guint expected_row = row[i + 1];
+
+			note_output (NULL, &run, steps[i], FALSE);
+			if (test_item != expected_row || test_percentage_refused != 0 || test_discover_drops != 0) {
+				g_printerr ("update progress step %u: row %u, expected %u; refused %u; drops %u\n",
+					    i, test_item, expected_row, test_percentage_refused, test_discover_drops);
+				return 1;
+			}
+			/* Discover ignores the percentage while preparing, then shows 10. */
+			if (i == 2 && test_discover != -1) {
+				g_printerr ("bar moved while preparing: %d\n", test_discover);
+				return 1;
+			}
+			if (i == 3 && (test_status != PK_STATUS_ENUM_DOWNLOAD || test_discover != 10 ||
+				       run.expected != 4 || test_item_status != PK_STATUS_ENUM_DOWNLOAD)) {
+				g_printerr ("download start: status %d, bar %d, expected %u\n",
+					    test_status, test_discover, run.expected);
+				return 1;
+			}
+			if (i == 8 && (test_status != PK_STATUS_ENUM_UPDATE || test_discover != 61 ||
+				       test_item_status != PK_STATUS_ENUM_UPDATE || !test_allow_cancel)) {
+				g_printerr ("install step: status %d, bar %d, cancel %d\n",
+					    test_status, test_discover, test_allow_cancel);
+				return 1;
+			}
+		}
+		if (test_allow_cancel || !run.committed || run.phase != ATROPOS_PHASE_CLOSE ||
+		    test_status != PK_STATUS_ENUM_COMMIT || test_discover != 95 || test_percentage != 100) {
+			g_printerr ("close step: cancel %d, committed %d, status %d, bar %d, percentage %u\n",
+				    test_allow_cancel, run.committed, test_status, test_discover, test_percentage);
 			return 1;
 		}
-		note_output (NULL, &run, "( 2/2) Installing: b [..done]\nApplication returned with exit status 0.", TRUE);
-		if (test_percentage != 100 || test_allow_cancel || !run.committed) {
-			g_printerr ("commit detection failed\n");
+		g_string_free (run.line, TRUE);
+	}
+	{
+		/* zypper's summary line, in each form transactional-update.log has. */
+		guint n = 0;
+
+		if (!summary_downloads ("745 packages to upgrade, 14 to downgrade, 25 new, 1 to remove.", &n) || n != 784 ||
+		    !summary_downloads ("5 packages to upgrade, 5 to downgrade, 5  to change vendor.", &n) || n != 10 ||
+		    !summary_downloads ("3 packages to remove.", &n) || n != 0 ||
+		    !summary_downloads ("1 new package to install.", &n) || n != 1 ||
+		    summary_downloads ("1 Problem:", &n) ||
+		    summary_downloads ("6.18.63-1-longterm.", &n) ||
+		    summary_downloads ("2 packages are broken.", &n)) {
+			g_printerr ("summary parse failed: %u\n", n);
+			return 1;
+		}
+	}
+	{
+		/* A check has no row, so its output sends no progress. */
+		AtroposRun run;
+		guint calls = test_item_calls;
+
+		memset (&run, 0, sizeof run);
+		note_output (NULL, &run, "Retrieving: a (repo-oss) (1/2), 1 KiB\n( 1/2) Installing: a [..done]\n"
+			     "Application returned with exit status 0.\n", TRUE);
+		if (test_item_calls != calls || run.committed) {
+			g_printerr ("a check sent update progress\n");
 			return 1;
 		}
 		g_string_free (run.line, TRUE);
@@ -3022,7 +3351,7 @@ main (void)
 		gchar *argv[] = { "/bin/sleep", "30", NULL };
 		AtroposRun run;
 		gint64 started = g_get_monotonic_time ();
-		gboolean ok = run_command (NULL, argv, &run, 1);
+		gboolean ok = run_command (NULL, argv, &run, 1, NULL);
 		gint64 took = g_get_monotonic_time () - started;
 
 		if (ok || !run.timed_out || run.cancelled || took > 15 * G_USEC_PER_SEC) {
