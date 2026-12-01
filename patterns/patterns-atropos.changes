@@ -1,4 +1,18 @@
 -------------------------------------------------------------------
+Tue Dec 01 05:00:00 UTC 2026 - ahjolinna <ahjolinna@yahoo.com>
+
+- Suggest atropos-vole in patterns-atropos-base: Endgame Gear wireless
+  mice in Plasma's battery widget and in System Settings. It is
+  optional: a Suggests installs nothing, and AtropOS also has
+  recommends off, so it is picked by hand.
+- Tested in a Slowroll container with dupAllowVendorChange and
+  onlyRequires, its package database cut to the host's package names:
+  dup upgrades base, nvidia and debug from 43.1 without a solver
+  question and does not install atropos-vole, the same plan as a
+  release 44 without the Suggests.
+- Release 44. The repository already has 0.4.0-43.1.
+
+-------------------------------------------------------------------
 Sat Nov 21 17:23:53 UTC 2026 - ahjolinna <ahjolinna@yahoo.com>
 
 - Require libnvidia-egl-wayland21 in patterns-atropos-nvidia.

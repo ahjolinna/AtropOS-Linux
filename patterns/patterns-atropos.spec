@@ -24,7 +24,7 @@
 
 Name:           patterns-atropos
 Version:        0.4.0
-Release:        43
+Release:        44
 Summary:        Patterns for AtropOS
 License:        MIT
 Group:          Metapackages
@@ -303,6 +303,12 @@ Requires:       pcsc-ccid
 Requires:       pcsc-acsccid
 # Add Mesa-demos-egl for kinfocenter6 (kde#502129)
 Requires:       Mesa-demo-egl
+# Endgame Gear wireless mice (OP1w 4k, XM2w 4k, and their v2): the
+# battery in Plasma's widget, and the mouse's settings in System
+# Settings. Optional: a Suggests installs nothing, here or with
+# recommends off, so it is picked by hand. voled starts only when the
+# dongle or a cabled mouse is plugged in.
+Suggests:       atropos-vole
 
 # from data/COMMON-DESKTOP
 Requires:       desktop-data
