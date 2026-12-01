@@ -17,6 +17,10 @@ enable tuned-ppd.service
 enable systemd-oomd.service
 enable atropos-powertop.service
 enable atropos-seed-flatpaks.timer
+# cups.service stays enabled. Socket-only CUPS does not survive openSUSE's
+# cups: its %posttrans re-enables and then disables each unit that is not
+# enabled, and cups.service has Also=cups.socket cups.path, so every cups
+# update left all three disabled and printing off.
 enable thermald.service
 enable atropos-iw-set-regdomain.path
 enable atropos-configure-firefox.path

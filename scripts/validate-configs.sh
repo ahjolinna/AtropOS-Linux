@@ -378,6 +378,21 @@ if grep -q '^ConditionPathExists=!/var/lib/atropos/flatpaks-seeded$' "$seed.time
 else
     bad "Flatpak seeding is not started by its timer, or the Welcome page does not read the timer"
 fi
+# Omarchy 4.6 desktop tuning: shader caches, sysctls, khugepaged.
+# Socket-only CUPS is left out: openSUSE's cups %posttrans disables all
+# three units on every update once cups.service is disabled.
+if grep -q '^MESA_SHADER_CACHE_MAX_SIZE=${MESA_SHADER_CACHE_MAX_SIZE:-4G}$' "$root/performance/60-atropos-shader-cache.conf" \
+    && grep -q '^__GL_SHADER_DISK_CACHE_SIZE=${__GL_SHADER_DISK_CACHE_SIZE:-4294967296}$' "$root/performance/60-atropos-shader-cache.conf" \
+    && ! grep -q '^disable cups.service$' "$root/performance/80-atropos.preset" \
+    && grep -q '^net.ipv4.tcp_notsent_lowat = 131072$' "$root/performance/11-atropos-performance.conf" \
+    && grep -q '^net.ipv4.tcp_wmem = 4096 16384 16777216$' "$root/performance/11-atropos-performance.conf" \
+    && grep -q 'khugepaged/defrag - - - - 0$' "$root/performance/atropos-thp.conf" \
+    && grep -q '%{_prefix}/lib/environment.d/60-atropos-shader-cache.conf$' "$root/performance/atropos-performance.spec" \
+    && grep -q '%{_prefix}/lib/tmpfiles.d/atropos-thp.conf$' "$root/performance/atropos-performance.spec"; then
+    ok "4 GiB shader caches, the Omarchy sysctls, and khugepaged without defrag are shipped"
+else
+    bad "shader cache, sysctl, or khugepaged setting is missing"
+fi
 bootloader=$root/performance/atropos-bootloader
 boot_body=$(grep -v '^[[:space:]]*#' "$bootloader" || true)
 if [[ -x $bootloader ]] \

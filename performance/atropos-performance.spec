@@ -9,7 +9,7 @@
 
 Name:           atropos-performance
 Version:        0.4.0
-Release:        22
+Release:        23
 Summary:        AtropOS desktop performance defaults
 License:        (GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL) AND Apache-2.0 AND ISC AND CC0-1.0 AND GPL-3.0-or-later AND GPL-2.0-or-later AND LGPL-2.0-or-later
 Group:          System/Base
@@ -99,6 +99,8 @@ Source72:       atropos-editor.sh
 Source73:       49-atropos-desktop.rules
 Source74:       50-blacklist-rndis.conf
 Source75:       atropos-seed-flatpaks.timer
+Source76:       60-atropos-shader-cache.conf
+Source77:       atropos-thp.conf
 Requires:       zram-generator
 Requires:       flatpak
 Requires:       systemd-experimental
@@ -228,9 +230,11 @@ ln -s ../atropos-ssh-agent.service %{buildroot}%{_userunitdir}/default.target.wa
 install -D -m 0644 %{SOURCE55} %{buildroot}%{_sysconfdir}/plasmalogin.conf
 install -D -m 0644 %{SOURCE56} %{buildroot}%{_datadir}/plasma/plasma-welcome/extra-pages/01-flatpaks.qml
 install -D -m 0644 %{SOURCE57} %{buildroot}%{_prefix}/lib/tmpfiles.d/atropos-tuned-log.conf
+install -D -m 0644 %{SOURCE77} %{buildroot}%{_prefix}/lib/tmpfiles.d/atropos-thp.conf
 install -D -m 0644 %{SOURCE68} %{buildroot}%{_unitdir}/tuned-ppd.service.d/10-atropos-tuned-ppd.conf
 install -D -m 0644 %{SOURCE70} %{buildroot}%{_unitdir}/thermald.service.d/10-atropos-thermald-intel.conf
 install -D -m 0644 %{SOURCE71} %{buildroot}%{_prefix}/lib/environment.d/40-atropos-editor.conf
+install -D -m 0644 %{SOURCE76} %{buildroot}%{_prefix}/lib/environment.d/60-atropos-shader-cache.conf
 install -D -m 0644 %{SOURCE72} %{buildroot}%{_sysconfdir}/profile.d/atropos-editor.sh
 install -D -m 0644 %{SOURCE73} %{buildroot}%{_datadir}/polkit-1/rules.d/49-atropos-desktop.rules
 install -D -m 0644 %{SOURCE58} %{buildroot}%{_prefix}/lib/udev/rules.d/90-atropos-hide-system-disk.rules
@@ -393,6 +397,7 @@ fi
 %{_prefix}/lib/environment.d/60-atropos-ssh-askpass.conf
 %{_prefix}/lib/environment.d/60-atropos-ssh-auth-sock.conf
 %{_prefix}/lib/environment.d/40-atropos-editor.conf
+%{_prefix}/lib/environment.d/60-atropos-shader-cache.conf
 %dir %{_sysconfdir}/profile.d
 %{_sysconfdir}/profile.d/atropos-editor.sh
 # polkit owns these with these modes. A different mode is a file conflict,
@@ -437,6 +442,7 @@ fi
 %{_datadir}/plasma/plasma-welcome/extra-pages/01-flatpaks.qml
 %dir %{_prefix}/lib/tmpfiles.d
 %{_prefix}/lib/tmpfiles.d/atropos-tuned-log.conf
+%{_prefix}/lib/tmpfiles.d/atropos-thp.conf
 %dir %{_unitdir}/tuned-ppd.service.d
 %{_unitdir}/tuned-ppd.service.d/10-atropos-tuned-ppd.conf
 %dir %{_unitdir}/thermald.service.d

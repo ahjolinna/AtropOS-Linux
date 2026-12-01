@@ -1,4 +1,21 @@
 -------------------------------------------------------------------
+Tue Dec 01 12:00:00 UTC 2026 - ahjolinna <ahjolinna@yahoo.com>
+
+- From Omarchy 4.6: raise the Mesa and NVIDIA shader caches from the
+  drivers' 1 GiB to 4 GiB in /usr/lib/environment.d, so a game that
+  fills the cache does not evict shaders and compile them again. They
+  are limits, applied per Flatpak application, and a value already set
+  in the environment or in ~/.config/environment.d wins.
+- Add Omarchy's network and memory sysctls:
+  tcp_slow_start_after_idle 0, tcp_notsent_lowat 128 KiB, 16 MiB
+  rmem_max, wmem_max and tcp_wmem maximum, and vm.stat_interval 10.
+  tcp_rmem keeps the kernel's 32 MiB maximum.
+- Turn off khugepaged defrag with a tmpfiles line, so the background
+  huge-page collapser does not compact memory. Page faults still get
+  huge pages as before.
+- Release 23. The repository already has 0.4.0-21.1.
+
+-------------------------------------------------------------------
 Tue Dec 01 10:30:00 UTC 2026 - ahjolinna <ahjolinna@yahoo.com>
 
 - Start the Flatpak seeder from atropos-seed-flatpaks.timer instead of
