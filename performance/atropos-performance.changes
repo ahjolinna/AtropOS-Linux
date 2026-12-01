@@ -1,4 +1,20 @@
 -------------------------------------------------------------------
+Tue Dec 01 17:00:00 UTC 2026 - ahjolinna <ahjolinna@yahoo.com>
+
+- Trigger the Firefox setup on /var/lib/flatpak/app/org.mozilla.firefox/
+  current, the link flatpak makes once a deploy is complete, instead of
+  the application directory, which can appear while the files are still
+  being checked out. The service would then fail on flatpak info, be
+  triggered again until its start limit, and leave Firefox unconfigured
+  until the next boot. The service's PartOf= comment now says what it
+  does.
+- atropos-usb-dirty-pages leaves alone the USB disk that holds /, found
+  with lsblk -s through LUKS or LVM. It matched df's source, which is
+  /dev/mapper/cr_root on an encrypted install, so a USB disk with an
+  encrypted AtropOS got the 16 MiB cap.
+- Release 28. The repository already has 0.4.0-27.1.
+
+-------------------------------------------------------------------
 Tue Dec 01 16:00:00 UTC 2026 - ahjolinna <ahjolinna@yahoo.com>
 
 - Allow cap_userns kill in atropos-oomd.cil. Before a kill,
