@@ -14,3 +14,10 @@
 ; this module once selinux-policy-targeted allows it.
 (allow systemd_oomd_t self (capability (dac_override)))
 (allow systemd_oomd_t cgroup_t (file (open write)))
+; Before a kill, oomd sends signal 0 to every process of the candidate.
+; A process in its own user namespace, as every Flatpak application is,
+; needs CAP_KILL in that namespace, which SELinux checks as cap_userns.
+; Without it oomd skips the candidate, so it could not kill Flatpak
+; applications. Fedora added this in selinux-policy commit 33ba126
+; (issue #3473), which openSUSE takes from 20261030 on.
+(allow systemd_oomd_t self (cap_userns (kill)))

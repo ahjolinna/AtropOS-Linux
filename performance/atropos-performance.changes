@@ -1,4 +1,17 @@
 -------------------------------------------------------------------
+Tue Dec 01 16:00:00 UTC 2026 - ahjolinna <ahjolinna@yahoo.com>
+
+- Allow cap_userns kill in atropos-oomd.cil. Before a kill,
+  systemd-oomd sends signal 0 to each process of the candidate, and a
+  process in its own user namespace, as every Flatpak application is,
+  needs CAP_KILL in that namespace. Without it oomd skipped the
+  candidate and could not kill Flatpak applications. Fedora's
+  selinux-policy has it from commit 33ba126, which openSUSE takes in
+  20261030; the other two rules are still missing there
+  (bsc#1274560).
+- Release 27. The repository already has 0.4.0-21.1.
+
+-------------------------------------------------------------------
 Tue Dec 01 15:00:00 UTC 2026 - ahjolinna <ahjolinna@yahoo.com>
 
 - Turn memory accounting back on for every unit.

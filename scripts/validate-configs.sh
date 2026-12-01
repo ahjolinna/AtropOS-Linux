@@ -429,6 +429,7 @@ if grep -q '^DefaultMemoryAccounting=yes$' "$perf/80-atropos-accounting.conf" \
     && bash -n "$root/scripts/test-oomd-preference.sh" \
     && grep -q '^(allow systemd_oomd_t self (capability (dac_override)))$' "$perf/atropos-oomd.cil" \
     && grep -q '^(allow systemd_oomd_t cgroup_t (file (open write)))$' "$perf/atropos-oomd.cil" \
+    && grep -q '^(allow systemd_oomd_t self (cap_userns (kill)))$' "$perf/atropos-oomd.cil" \
     && grep -q 'semodule -n -s targeted -X 200 -i %{_datadir}/selinux/packages/targeted/atropos-oomd.cil' "$perf/atropos-performance.spec" \
     && grep -q 'semodule -n -X 200 -s targeted -r atropos-oomd' "$perf/atropos-performance.spec"; then
     ok "memory accounting and user@ delegation are back, oomd may kill under SELinux, and it avoids KWin, ksmserver and the session bus"

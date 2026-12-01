@@ -14,9 +14,11 @@
 #       accounting default and the delegation apply from boot and login.
 #   scripts/test-oomd-preference.sh
 #       As the desktop user, after the reboot. Checks the setup, then
-#       runs three rounds in a throwaway oomtest.slice with MemoryHigh at
+#       runs four rounds in a throwaway oomtest.slice with MemoryHigh at
 #       200M: two memory hogs (220 MiB and 120 MiB) thrash until
-#       systemd-oomd kills one. Nothing outside that slice is touched.
+#       systemd-oomd kills one. The last round runs them in user
+#       namespaces, as Flatpak runs applications. Nothing outside that
+#       slice is touched.
 #   sudo scripts/test-oomd-preference.sh remove
 #       Remove the /etc copies, once the package is installed, or to go
 #       back. Reboot afterwards.
@@ -128,10 +130,11 @@ MemoryHigh=200M
 ManagedOOMMemoryPressure=kill
 ManagedOOMMemoryPressureLimit=10%
 ManagedOOMMemoryPressureDurationSec=2s'
+wrap=
 hog() { # name MiB slice preference
     w "oomtest-$1.service" "[Service]
 Slice=$3
-ExecStart=/usr/bin/python3 -I $work/hog.py $2
+ExecStart=${wrap}/usr/bin/python3 -I $work/hog.py $2
 RuntimeMaxSec=120
 ManagedOOMPreference=$4"
 }
@@ -175,6 +178,12 @@ echo "== round 3: ManagedOOMPreference=omit on a parent slice, as CachyOS does f
 round oomtest-session.slice none omit
 [[ $killed == big ]] && pass "a parent slice's omit did not protect the hog below it, as expected" \
     || fail "with omit on the parent slice, oomd killed ${killed:-nothing}"
+echo "== round 4: both hogs in their own user namespace, as Flatpak applications are"
+wrap="/usr/bin/unshare --user --map-current-user "
+round oomtest.slice none none
+wrap=
+[[ $killed == big ]] && pass "oomd killed the big hog inside a user namespace" \
+    || fail "inside user namespaces oomd killed ${killed:-nothing} (SELinux cap_userns kill for systemd_oomd_t?)"
 
 echo
 ((fails == 0)) && echo "all checks passed" || echo "$fails check(s) failed"
