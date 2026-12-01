@@ -1,0 +1,42 @@
+-------------------------------------------------------------------
+Mon Nov 30 18:00:00 UTC 2026 - ahjolinna <ahjolinna@yahoo.com>
+
+- New package: Endgame Gear wireless mice in Plasma, on vole's
+  protocol library (https://github.com/johanneszab/vole, MIT, commit
+  4ba29de, vendored unmodified).
+- voled puts the mouse's battery in Plasma's battery widget. The mouse
+  has no HID battery usage, so UPower never saw it. voled reads the
+  level and hands it to the kernel as a HID battery through /dev/uhid;
+  hid-input registers a power_supply and UPower lists it as a mouse.
+  On its cable the mouse shows as charging, with the last level it
+  reported over the radio. The battery device declares a mouse that
+  never moves, because hid-input drops a battery without an input
+  node; a udev rule keeps that node out of libinput.
+- System Settings > Input Devices > Endgame Gear Mouse: vole-gui's
+  settings as a KCM. CPI stages, lift-off distance, polling rate,
+  sensor and power options, click filters, button actions, re-pair and
+  factory reset. The page appears only with the dongle or cabled mouse
+  plugged in.
+- voled is the only process that opens the mouse, because it does not
+  accept two programs' commands interleaved. The KCM reaches it on the
+  system bus as org.atropos.Vole; changing settings needs the polkit
+  action org.atropos.vole.configure, which the active local session has.
+- udev starts voled when the dongle or a cabled mouse appears, and it
+  exits a minute after they are gone.
+- voled talks to the mouse as little as it can. On finding it: probe,
+  model and battery. Firmware versions are read when the settings page
+  opens. After the mouse wakes it waits two seconds, and asks for
+  nothing the dongle pushed by itself; the dongle sends the level just
+  before it reports the wake. It asks for the battery level only after
+  an hour without one.
+- Pushed battery levels settle for a second, and only the last one is
+  used. On waking, an OP1w 4k v2 at 25 % sent "30, 25" every time, as
+  two reports in the same millisecond that are not always read together.
+- voled only opens the dongle's configuration interface. vole's own
+  fallback, which probes every interface including the one that carries
+  the mouse's movement, is not used.
+- voled --verbose logs each command, answer and event; otherwise the
+  journal gets only warnings, since AtropOS's qtlogging.ini turns Qt's
+  info messages off. --step-delay pauses before each command, to tell
+  which one a fault followed, and logs them too.
+- Release 1.

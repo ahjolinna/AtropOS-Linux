@@ -34,7 +34,8 @@ trap 'rm -rf "$src"' EXIT
 for tarball in "$root"/aether/plasma6-theme-aether-dark-*.tar.xz \
                "$root"/wallpapers/atropos-wallpapers-*.tar.xz \
                "$root"/splash/plasma6-lookandfeel-atropos-*.tar.xz \
-               "$root"/atychia/atychia-*.tar.xz; do
+               "$root"/atychia/atychia-*.tar.xz \
+               "$root"/vole/atropos-vole-*.tar.xz; do
     [[ -f $tarball ]] || continue
     pkg=$(basename "$(dirname "$tarball")")
     mkdir -p "$src/$pkg"
@@ -105,6 +106,10 @@ if ! command -v systemd-analyze >/dev/null; then
 else
     while IFS= read -r unit; do
         base=$(basename "$unit")
+        # D-Bus activation files share the suffix but are not systemd units.
+        if grep -q '^\[D-BUS Service\]' "$unit"; then
+            continue
+        fi
         report=$(systemd-analyze verify "$unit" 2>&1 || true)
         ours=$(printf '%s\n' "$report" | grep -F "$base:" || true)
         syntax=$(printf '%s\n' "$ours" | grep -E 'Failed to parse|Assignment outside|Unknown section|Invalid |Bad ' || true)
@@ -741,6 +746,57 @@ if [[ -f $root/patterns/bash.bashrc.local ]] \
     ok "mcfly hook and shell helpers parse"
 else
     bad "mcfly hook or a shell helper failed to parse"
+fi
+
+section "Endgame Gear mouse"
+vole=$root/vole
+# git has the tarball, which is what OBS builds; vole/src is where it is
+# edited, and only on the computer that edits it.
+vver=$(sed -n 's/^Version:[[:space:]]*//p' "$vole/atropos-vole.spec")
+vsrc=$src/vole/atropos-vole-$vver
+if [[ -d $vsrc ]]; then
+    ok "atropos-vole-$vver.tar.xz matches the spec version"
+else
+    bad "vole has no atropos-vole-$vver.tar.xz to match its spec"
+fi
+# voled's battery device declares a mouse so hid-input keeps the battery;
+# udev hides that node from libinput by the phys string voled gives it.
+phys=$(sed -n 's/.*kPhys = "\([^"]*\)".*/\1/p' "$vsrc/daemon/uhidbattery.h")
+if [[ -n $phys ]] \
+    && grep -q "ATTRS{phys}==\"$phys\", ENV{LIBINPUT_IGNORE_DEVICE}=\"1\"" "$vsrc/data/70-atropos-vole.rules" \
+    && grep -q 'ENV{SYSTEMD_WANTS}+="atropos-vole.service"' "$vsrc/data/70-atropos-vole.rules"; then
+    ok "udev starts voled and keeps its battery device out of libinput ($phys)"
+else
+    bad "70-atropos-vole.rules does not match voled's phys string or does not start atropos-vole.service"
+fi
+if grep -q '^BusName=org.atropos.Vole$' "$vsrc/data/atropos-vole.service.in" \
+    && grep -q '^ExecStart=@VOLE_LIBEXECDIR@/atropos-vole/voled$' "$vsrc/data/atropos-vole.service.in" \
+    && grep -q '^Name=org.atropos.Vole$' "$vsrc/data/org.atropos.Vole.service" \
+    && grep -q '^SystemdService=atropos-vole.service$' "$vsrc/data/org.atropos.Vole.service" \
+    && grep -q '<allow own="org.atropos.Vole"/>' "$vsrc/data/org.atropos.Vole.conf" \
+    && grep -q 'kConfigureAction\[\] = "org.atropos.vole.configure"' "$vsrc/daemon/polkit.h" \
+    && grep -q '<action id="org.atropos.vole.configure">' "$vsrc/data/org.atropos.vole.policy" \
+    && grep -q '<allow_active>yes</allow_active>' "$vsrc/data/org.atropos.vole.policy"; then
+    ok "voled's unit, D-Bus name and polkit action agree"
+else
+    bad "voled's unit, D-Bus activation, bus policy or polkit action disagree"
+fi
+if python3 -c '
+import json, sys
+d = json.load(open(sys.argv[1]))
+assert d["X-KDE-System-Settings-Parent-Category"] == "input-devices"
+assert d["X-KDE-System-Settings-Uses-ModuleData"] is True
+' "$vsrc/kcm/kcm_vole.json" 2>/dev/null; then
+    ok "kcm_vole is under Input Devices and hides without the hardware"
+else
+    bad "kcm_vole.json lost its category or its module data"
+fi
+if [[ ! -d $vole/src ]]; then
+    skipped "vole/src is not here, so the tarball cannot be compared with it"
+elif diff -r "$vsrc" "$vole/src" >"$src/vole-diff.txt" 2>&1; then
+    ok "the atropos-vole tarball is vole/src as it stands"
+else
+    bad "the atropos-vole tarball is stale: $(head -n 3 "$src/vole-diff.txt" | tr '\n' ' ')"
 fi
 
 section "PackageKit parser"
