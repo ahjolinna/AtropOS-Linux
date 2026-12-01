@@ -35,6 +35,7 @@ for tarball in "$root"/aether/plasma6-theme-aether-dark-*.tar.xz \
                "$root"/wallpapers/atropos-wallpapers-*.tar.xz \
                "$root"/splash/plasma6-lookandfeel-atropos-*.tar.xz \
                "$root"/atychia/atychia-*.tar.xz \
+               "$root"/plymouth/plymouth-theme-atropos-*.tar.xz \
                "$root"/vole/atropos-vole-*.tar.xz; do
     [[ -f $tarball ]] || continue
     pkg=$(basename "$(dirname "$tarball")")
@@ -518,11 +519,24 @@ if grep -q 'default.target.wants/atychiad.service' "$root/atychia/atychia.spec" 
 else
     bad "atychia spec does not enable atychiad.service by unit name"
 fi
-if grep -q 'Disk passphrase' "$root/plymouth/theme/atropos.script" \
-    && grep -q 'line = "_"' "$root/plymouth/theme/atropos.script"; then
+# git has the theme as its tarball. plymouth/theme, COPYING and README.md
+# are where it is edited, and only on the computer that edits it.
+plyver=$(sed -n 's/^Version:[[:space:]]*//p' "$root/plymouth/plymouth-theme-atropos.spec")
+ply=$src/plymouth/plymouth-theme-atropos-$plyver
+if grep -q 'Disk passphrase' "$ply/atropos.script" \
+    && grep -q 'line = "_"' "$ply/atropos.script"; then
     ok "plymouth draws a passphrase when the prompt is empty"
 else
     bad "plymouth script hides an empty passphrase"
+fi
+if [[ ! -d $root/plymouth/theme ]]; then
+    skipped "plymouth/theme is not here, so the tarball cannot be compared with it"
+elif diff -rq -x COPYING -x README.md "$ply" "$root/plymouth/theme" >"$src/plymouth-diff.txt" 2>&1 \
+    && cmp -s "$ply/COPYING" "$root/plymouth/COPYING" \
+    && cmp -s "$ply/README.md" "$root/plymouth/README.md"; then
+    ok "the plymouth-theme-atropos tarball is plymouth/theme as it stands"
+else
+    bad "the plymouth-theme-atropos tarball is stale: $(head -n 3 "$src/plymouth-diff.txt" | tr '\n' ' ')"
 fi
 if grep -q 'Image=file:///usr/share/wallpapers/atropos-02' "$root/performance/plasmalogin.conf" \
     && grep -q '<bootloader-theme>atropos</bootloader-theme>' "$root/installer/agama-installer-atropos.kiwi" \
