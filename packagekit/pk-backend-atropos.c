@@ -1949,6 +1949,40 @@ reap_notify (GPid pid, gint status, gpointer user_data)
 }
 
 /*
+ * The account name and home of UID, copied. getpwuid() returns a static
+ * buffer that another thread of packagekitd can overwrite, and this runs
+ * in a job thread.
+ */
+static gboolean
+lookup_user (uid_t uid, gchar **name_out, gchar **home_out)
+{
+	struct passwd pwd;
+	struct passwd *result = NULL;
+	glong size = sysconf (_SC_GETPW_R_SIZE_MAX);
+	gchar *buf;
+	gint r;
+
+	if (size <= 0)
+		size = 16384;
+	for (;;) {
+		buf = g_malloc ((gsize) size);
+		r = getpwuid_r (uid, &pwd, buf, (gsize) size, &result);
+		if (r != ERANGE || size >= 1024 * 1024)
+			break;
+		g_free (buf);
+		size *= 2;
+	}
+	if (r != 0 || result == NULL || pwd.pw_name == NULL || pwd.pw_name[0] == '\0') {
+		g_free (buf);
+		return FALSE;
+	}
+	*name_out = g_strdup (pwd.pw_name);
+	*home_out = g_strdup (pwd.pw_dir != NULL ? pwd.pw_dir : "/");
+	g_free (buf);
+	return TRUE;
+}
+
+/*
  * Tell the session that clicked Update. packagekitd is root, and the
  * session bus rejects a root connection, so this is a short-lived
  * process running as that user. A failure leaves the update staged and
@@ -1959,7 +1993,6 @@ static void
 notify_update_installed (PkBackendJob *job)
 {
 	guint uid = pk_backend_job_get_uid (job);
-	struct passwd *pw;
 	struct stat st;
 	gchar *stamp = NULL;
 	gchar *previous = NULL;
@@ -1993,11 +2026,8 @@ notify_update_installed (PkBackendJob *job)
 	if (!notify_claim ())
 		goto out;
 	claimed = TRUE;
-	pw = getpwuid (uid);
-	if (pw == NULL || pw->pw_name == NULL || pw->pw_name[0] == '\0')
+	if (!lookup_user ((uid_t) uid, &username, &home))
 		goto out;
-	username = g_strdup (pw->pw_name);
-	home = g_strdup (pw->pw_dir != NULL ? pw->pw_dir : "/");
 	runtime = g_strdup_printf ("/run/user/%u", uid);
 	env_bus = g_strdup_printf ("DBUS_SESSION_BUS_ADDRESS=unix:path=%s", bus);
 	env_runtime = g_strdup_printf ("XDG_RUNTIME_DIR=%s", runtime);
@@ -3367,6 +3397,23 @@ main (void)
 			return 1;
 		}
 		atropos_run_clear (&run);
+	}
+	{
+		/* The notification's account lookup copies out of its own buffer. */
+		gchar *name = NULL;
+		gchar *home = NULL;
+
+		if (!lookup_user (0, &name, &home) || g_strcmp0 (name, "root") != 0 || home == NULL) {
+			g_printerr ("lookup_user(0) failed: %s %s\n", name, home);
+			return 1;
+		}
+		g_free (name);
+		g_free (home);
+		name = home = NULL;
+		if (lookup_user ((uid_t) 4000000000u, &name, &home) || name != NULL || home != NULL) {
+			g_printerr ("lookup_user found an unused uid\n");
+			return 1;
+		}
 	}
 	g_print ("parse ok\n");
 	return 0;
