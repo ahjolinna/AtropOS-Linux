@@ -537,6 +537,14 @@ if grep -qx 'Provides:       distribution-logos' <<< "$logos_pkg" \
 else
     bad "distribution-logos-AtropOS lost its provides or obsoletes, or the pattern still requires an openSUSE flavour"
 fi
+# Every system update is staged for the next boot, so the "Apply system
+# updates" choice in Software Update stays locked at the backend's mode.
+if grep -qx 'UseOfflineUpdates\[\$i\]=false' "$root/packagekit/discoverrc"; then
+    ok "Software Update cannot switch Discover to PackageKit offline updates"
+else
+    bad "packagekit/discoverrc no longer locks UseOfflineUpdates"
+fi
+
 section "boot command line"
 cmdline_file=$root/performance/00-atropos-cmdline.conf
 cmdline_line=$(grep -E '^[^#]' "$cmdline_file" | tr '\n' ' ')
@@ -814,7 +822,7 @@ else
     bad "atropos-fstab-noatime, its upgrade trigger, or the installer step is wrong"
 fi
 rm -rf "$atime_tmp"
-if grep -q '^UseOfflineUpdates=false$' "$root/packagekit/discoverrc" \
+if grep -q '^UseOfflineUpdates\[\$i\]=false$' "$root/packagekit/discoverrc" \
     && grep -q '^Sources=flathub$' "$root/packagekit/discoverrc" \
     && grep -q '^currentApplicationBackend=flatpak-backend$' "$root/packagekit/discoverrc"; then
     ok "Discover home page uses Flathub"

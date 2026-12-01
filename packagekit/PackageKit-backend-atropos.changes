@@ -1,4 +1,16 @@
 -------------------------------------------------------------------
+Tue Dec 01 22:00:00 UTC 2026 - ahjolinna <ahjolinna@yahoo.com>
+
+- Lock UseOfflineUpdates in /etc/xdg/discoverrc, so System Settings >
+  Software Update greys out "Apply system updates". Every system update
+  is staged into a snapshot for the next boot either way, and "After
+  rebooting" would switch Discover to PackageKit's offline updates,
+  which cannot run on a read-only root and whose service is stubbed
+  out. Discover hides the row only in builds with its sysupdate, holo
+  or ostree backend.
+- Release 22. The repository already has 0.1.0-21.1.
+
+-------------------------------------------------------------------
 Tue Dec 01 17:00:00 UTC 2026 - ahjolinna <ahjolinna@yahoo.com>
 
 - Look up the account for the "Update installed" notification with

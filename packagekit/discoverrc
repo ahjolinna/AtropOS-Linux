@@ -2,7 +2,15 @@
 # synced, so the PackageKit source has nothing to show and Discover's
 # home page says it cannot load applications.
 [Software]
-UseOfflineUpdates=false
+# Locked ([$i]): System Settings > Software Update greys out "Apply system
+# updates". This backend always stages a system update into a new
+# snapshot that boots next time, so neither choice changes when it
+# applies. "After rebooting" would switch Discover to PackageKit's
+# offline updates, which cannot run here: / is read-only, so PackageKit
+# cannot create /system-update, and packagekit-offline-update.service is
+# stubbed out. Discover hides the row only when built with its sysupdate,
+# holo or ostree backend (Updates::mandatoryRebootAfterUpdate).
+UseOfflineUpdates[$i]=false
 
 [FlatpakSources]
 Sources=flathub
