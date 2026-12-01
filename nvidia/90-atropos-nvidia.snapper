@@ -1,0 +1,156 @@
+#!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-or-later
+#
+# Boot a kernel that has the NVIDIA driver.
+#
+# Slowroll can publish a kernel-longterm update before the matching
+# nvidia-open-driver-G07-signed-kmp-longterm. On 2026-12-01 kernel
+# 6.18.65 was in the update repository, while its KMP was built on OBS
+# but not published. zypper installs the new kernel next to the old one
+# and keeps the old KMP, because the old kernel still provides its ksym
+# requirements. weak-modules links nothing into the new kernel, because
+# the symbol versions changed. sdbootutil then makes the new kernel the
+# default, as the newest entry of the new snapshot, and the desktop
+# starts on the firmware framebuffer with software rendering.
+#
+# snapper runs plugins in alphabetical order, so this runs after
+# 10-sdbootutil.snapper has written the entries and the default. When
+# the default entry's kernel has no nvidia.ko and another kernel of the
+# same snapshot has one, the newest such kernel becomes the default.
+# The boot menu still lists the new kernel. A later snapshot whose
+# newest kernel has its KMP keeps sdbootutil's default. A snapshot where
+# no kernel has nvidia.ko is left alone: the driver is not installed.
+#
+# TPM unlock: sdbootutil predicts every entry of the default snapshot,
+# newest kernel first, so the kernel chosen here is in the prediction.
+# The predictions are requested again anyway, the way 10-sdbootutil
+# does it, because they also read the snapshot of the default entry.
+#
+# This never fails snapper. On any error sdbootutil's default stays.
+#
+# ATROPOS_NVIDIA_GUARD_DRY_RUN=1 prints the decision and changes nothing.
+# N is the snapshot to check, such as the default one in `snapper list`:
+#   sudo ATROPOS_NVIDIA_GUARD_DRY_RUN=1 \
+#     /usr/lib/snapper/plugins/90-atropos-nvidia.snapper \
+#     set-default-snapshot-post / btrfs N
+
+# snapper gives plugins a terminal when called with --no-dbus, as
+# transactional-update does. Nothing here reads from it.
+exec < /dev/null
+
+tag=atropos-nvidia-guard
+dry_run=${ATROPOS_NVIDIA_GUARD_DRY_RUN:-}
+
+say()
+{
+	echo "$tag: $*" >&2
+	[ -n "$dry_run" ] || logger -t "$tag" -- "$*" 2>/dev/null || :
+}
+
+is_transactional()
+{
+	findmnt --fstab / -O ro >/dev/null
+}
+
+# The same binary that 10-sdbootutil.snapper uses: the snapshot's own
+# sdbootutil on a transactional system
+sdbootutil_bin()
+{
+	local bin="/.snapshots/$1/snapshot/usr/bin/sdbootutil"
+
+	if is_transactional && [ -x "$bin" ]; then
+		echo "$bin"
+	else
+		echo /usr/bin/sdbootutil
+	fi
+}
+
+# A KMP installs into updates/, weak-modules links into weak-updates/
+has_nvidia()
+{
+	local dir="/.snapshots/$1/snapshot/usr/lib/modules/$2"
+
+	[ -d "$dir" ] || return 1
+	[ -n "$(find "$dir" \( -name nvidia.ko -o -name 'nvidia.ko.*' \) -print -quit 2>/dev/null)" ]
+}
+
+# The marker is what sdbootutil-update-predictions.service loops on. A
+# pending timer or a running service picks it up. When neither is
+# there, the service has already run for this snapshot, and stopped the
+# shutdown fallback when it started, so start it again
+request_predictions()
+{
+	[ -e /etc/crypttab ] && grep -q tpm2-device /etc/crypttab || return 0
+
+	mkdir -p /run/sdbootutil && chmod 700 /run/sdbootutil \
+		&& touch /run/sdbootutil/update-predictions || return 0
+	systemctl --quiet is-active sdbootutil-update-predictions.timer && return 0
+	systemctl start --no-block sdbootutil-update-predictions.service
+}
+
+guard()
+{
+	local path="$1" fs="$2" num="$3"
+	local json id kernel isdef i
+	local default_kernel= pick_id= pick_kernel= any=
+	local -a ids=() kernels=() defaults=()
+
+	[ "$path" = / ] && [ "$fs" = btrfs ] || return 0
+	[[ $num =~ ^[0-9]+$ ]] || return 0
+	command -v jq >/dev/null || return 0
+
+	json="$(bootctl list --json=short 2>/dev/null)" || return 0
+
+	# The entries of this snapshot in boot menu order, newest kernel
+	# first. sdbootutil writes the version as "N_KERNEL", and older
+	# versions wrote "N@KERNEL"
+	while IFS=$'\t' read -r id kernel isdef; do
+		[ -n "$id" ] || continue
+		ids+=("$id")
+		kernels+=("$kernel")
+		defaults+=("$isdef")
+	done < <(jq -r --arg n "$num" '
+		.[]
+		| select((.version // "") | test("^" + $n + "[_@]"))
+		| [.id, (.version | sub("^[0-9]+[_@]"; "")), ((.isDefault // false) | tostring)]
+		| @tsv' <<< "$json")
+
+	for i in "${!ids[@]}"; do
+		if has_nvidia "$num" "${kernels[$i]}"; then
+			any=1
+			if [ -z "$pick_id" ]; then
+				pick_id="${ids[$i]}"
+				pick_kernel="${kernels[$i]}"
+			fi
+		fi
+		[ "${defaults[$i]}" != true ] || default_kernel="${kernels[$i]}"
+	done
+
+	# No driver in this snapshot, or the default boots another
+	# snapshot, which sdbootutil decided and this does not override
+	[ -n "$any" ] && [ -n "$default_kernel" ] || return 0
+	has_nvidia "$num" "$default_kernel" && return 0
+
+	if [ -n "$dry_run" ]; then
+		say "Linux $default_kernel in snapshot $num has no NVIDIA driver yet;" \
+		    "would make $pick_id (Linux $pick_kernel) the default boot entry"
+		return 0
+	fi
+
+	if ! "$(sdbootutil_bin "$num")" set-default --disable-predictions "$pick_id"; then
+		say "Linux $default_kernel in snapshot $num has no NVIDIA driver yet," \
+		    "and setting $pick_id as the default failed; Linux $default_kernel stays the default"
+		return 0
+	fi
+	say "Linux $default_kernel in snapshot $num has no NVIDIA driver yet;" \
+	    "the default boot entry is now $pick_id (Linux $pick_kernel)"
+	request_predictions
+}
+
+case "${1:-}" in
+	set-default-snapshot-post)
+		shift
+		guard "$@" || :
+		;;
+esac
+exit 0

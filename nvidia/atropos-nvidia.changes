@@ -1,4 +1,30 @@
 -------------------------------------------------------------------
+Tue Dec 01 07:50:00 UTC 2026 - ahjolinna <ahjolinna@yahoo.com>
+
+- Keep a kernel with the NVIDIA driver as the boot default. Slowroll
+  published kernel-longterm 6.18.65 while its signed KMP was built on
+  OBS but not published. zypper installed the kernel next to 6.18.64
+  and kept the 6.18.64 KMP, sdbootutil made the new kernel the default,
+  and the desktop started on the firmware framebuffer with software
+  rendering. 90-atropos-nvidia.snapper runs after 10-sdbootutil.snapper
+  on set-default-snapshot. When the default kernel has no nvidia.ko and
+  another kernel of the same snapshot has one, the newest such kernel
+  becomes the default, and the TPM predictions are requested again.
+  The next snapshot whose new kernel has its KMP keeps sdbootutil's
+  default. It acts only on the system that runs it, so the first
+  update that installs it is not covered.
+- Add atropos-nvidia-kernel-check, a user service at login. It warns
+  once per boot when the running kernel has no NVIDIA driver while
+  another kernel has one, and says how to pick that kernel in the boot
+  menu. It notes once per kernel when a newer kernel waits for its
+  driver.
+- Tested the plugin in bwrap with a fake /.snapshots and stub bootctl,
+  sdbootutil and systemctl: 12 cases, including the 6.18.64/6.18.65
+  layout of this update, weak-updates links, the old "N@KERNEL" entry
+  version, a default in another snapshot, and a failing sdbootutil.
+- Release 9. The repository already has 0.1.0-8.1.
+
+-------------------------------------------------------------------
 Tue Nov 10 03:30:00 UTC 2026 - ahjolinna <ahjolinna@yahoo.com>
 
 - Drop atropos-nvidia-setup.service, atropos-nvidia-setup and

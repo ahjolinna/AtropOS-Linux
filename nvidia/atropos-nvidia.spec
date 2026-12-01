@@ -9,7 +9,7 @@
 
 Name:           atropos-nvidia
 Version:        0.1.0
-Release:        8
+Release:        9
 Summary:        AtropOS open NVIDIA G07 driver setup
 License:        GPL-2.0-or-later AND (GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL) AND CC0-1.0
 Group:          System/Base
@@ -23,6 +23,9 @@ Source7:        00-nvidia.conf
 Source8:        atropos-nvidia.repo
 Source9:        gpg-pubkey-nvidia-tumbleweed.asc
 Source10:       50-atropos-omit-nouveau.conf
+Source11:       90-atropos-nvidia.snapper
+Source12:       atropos-nvidia-kernel-check
+Source13:       atropos-nvidia-kernel-check.service
 # Not openSUSE-repos-Slowroll-NVIDIA. That service enables this URL at
 # the default priority and would replace Slowroll's libOpenCL1.
 
@@ -34,7 +37,9 @@ selected, so the first Plasma session is not software rendering.
 This package keeps the NVIDIA repository at priority 200 afterwards.
 Slowroll keeps libOpenCL1 and nvidia-libXNVCtrl. The GPU can sleep, suspend does not freeze the
 session while the nvidia module is loaded, and GPU memory allocation
-skips the security wipe.
+skips the security wipe. When a kernel update arrives before its NVIDIA
+driver, the previous kernel stays the boot default, and a notification
+says so.
 
 %prep
 
@@ -48,6 +53,12 @@ install -D -m 0644 %{SOURCE7} %{buildroot}%{_prefix}/lib/modprobe.d/00-nvidia.co
 install -D -m 0644 %{SOURCE10} %{buildroot}%{_prefix}/lib/dracut/dracut.conf.d/50-atropos-omit-nouveau.conf
 install -D -m 0644 %{SOURCE8} %{buildroot}%{_sysconfdir}/zypp/repos.d/atropos-nvidia.repo
 install -D -m 0644 %{SOURCE9} %{buildroot}%{_prefix}/lib/rpm/gnupg/keys/gpg-pubkey-nvidia-tumbleweed.asc
+install -D -m 0755 %{SOURCE11} %{buildroot}%{_prefix}/lib/snapper/plugins/90-atropos-nvidia.snapper
+install -D -m 0755 %{SOURCE12} %{buildroot}%{_libexecdir}/atropos-nvidia-kernel-check
+install -D -m 0644 %{SOURCE13} %{buildroot}%{_userunitdir}/atropos-nvidia-kernel-check.service
+mkdir -p %{buildroot}%{_userunitdir}/graphical-session.target.wants
+ln -s ../atropos-nvidia-kernel-check.service \
+    %{buildroot}%{_userunitdir}/graphical-session.target.wants/atropos-nvidia-kernel-check.service
 
 %post
 # Release 7 and older enabled atropos-nvidia-setup.service, which
@@ -98,5 +109,15 @@ fi
 %dir %{_sysconfdir}/zypp
 %dir %{_sysconfdir}/zypp/repos.d
 %config(noreplace) %{_sysconfdir}/zypp/repos.d/atropos-nvidia.repo
+# snapper owns these directories when it is installed. The OBS build
+# root for this package does not have it.
+%dir %{_prefix}/lib/snapper
+%dir %{_prefix}/lib/snapper/plugins
+%{_prefix}/lib/snapper/plugins/90-atropos-nvidia.snapper
+%{_libexecdir}/atropos-nvidia-kernel-check
+%{_userunitdir}/atropos-nvidia-kernel-check.service
+# systemd owns /usr/lib/systemd/user. It does not ship this wants directory.
+%dir %{_userunitdir}/graphical-session.target.wants
+%{_userunitdir}/graphical-session.target.wants/atropos-nvidia-kernel-check.service
 
 %changelog
