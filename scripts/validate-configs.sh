@@ -867,6 +867,25 @@ if [[ -f $root/patterns/bash.bashrc.local ]] \
 else
     bad "mcfly hook or a shell helper failed to parse"
 fi
+# performance/atropos-oomd.cil adds what selinux-policy-targeted lacks for
+# systemd-oomd to kill (bsc#1274560). Once a newer policy mentions the bug,
+# test without the module and drop it if the kills still work. A mention
+# can be a partial fix: 20261030 brought cap_userns kill but not the other
+# two rules. Then set oomd_policy_tested to the version that still needs
+# the module. Test: sudo semodule -X 200 -r atropos-oomd, reboot,
+# scripts/test-oomd-preference.sh, and sudo semodule -X 200 -i
+# performance/atropos-oomd.cil to put it back.
+oomd_policy_tested=20261019
+if [[ ! -e $root/performance/atropos-oomd.cil ]]; then
+    ok "atropos-oomd.cil is gone (bsc#1274560 is fixed)"
+elif ! oomd_policy=$(rpm -q --qf '%{VERSION}' selinux-policy-targeted 2>/dev/null); then
+    skipped "selinux-policy-targeted is not installed, so bsc#1274560 cannot be checked"
+elif [[ $oomd_policy =~ ^[0-9]+$ ]] && ((oomd_policy > oomd_policy_tested)) \
+    && rpm -q --changelog selinux-policy-targeted 2>/dev/null | grep -q '1274560'; then
+    bad "selinux-policy-targeted $oomd_policy mentions bsc#1274560: test without atropos-oomd.cil, then drop it or set oomd_policy_tested=$oomd_policy"
+else
+    ok "selinux-policy-targeted $oomd_policy does not mention bsc#1274560 after $oomd_policy_tested, so atropos-oomd.cil stays"
+fi
 
 section "Endgame Gear mouse"
 vole=$root/vole
