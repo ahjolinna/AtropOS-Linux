@@ -1,4 +1,24 @@
 -------------------------------------------------------------------
+Tue Dec 01 10:30:00 UTC 2026 - ahjolinna <ahjolinna@yahoo.com>
+
+- Start the Flatpak seeder from atropos-seed-flatpaks.timer instead of
+  multi-user.target. The service was skipped by its marker condition on
+  every boot after the first, but systemd checks a condition only once
+  the unit's After= ordering is met, so boot still pulled in
+  NetworkManager-wait-online and held multi-user.target and
+  graphical.target for it: 16.9 s instead of about 11 s on the test
+  machine. The timer has the condition now, and when it is skipped
+  nothing waits for the network. On the first boot the timer fires at
+  once and the service waits for the network without holding a target.
+- Remove the old multi-user.target.wants link on upgrade. The preset
+  helper enables the timer as a new unit.
+- Read the timer's condition in the Welcome Center page. On a seeded
+  system the service is never started, so its own condition is never
+  checked, and the page would have said the applications were still
+  installing.
+- Release 22. The repository already has 0.4.0-21.1.
+
+-------------------------------------------------------------------
 Sat Nov 07 19:00:00 UTC 2026 - ahjolinna <ahjolinna@yahoo.com>
 
 - Un-blacklist rndis_host, so a phone in USB tethering mode gets a

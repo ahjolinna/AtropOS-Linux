@@ -3,7 +3,8 @@
  *
  * First-login notice. plasma-welcome loads this from
  * extra-pages/ before Get Involved. The page is skippable.
- * It does not start the download. atropos-seed-flatpaks.service does.
+ * It does not start the download. atropos-seed-flatpaks.timer starts
+ * atropos-seed-flatpaks.service, which does.
  */
 
 import QtQuick
@@ -24,6 +25,8 @@ Welcome.Page {
     property string serviceResult: ""
     property string exitStamp: "0"
     property string conditionStamp: "0"
+    property string timerCondition: ""
+    property string timerConditionStamp: "0"
     property bool sawDownload: false
     property double openedAt: 0
     property double tick: 0
@@ -35,6 +38,12 @@ Welcome.Page {
     // still inactive while it waits for the network, and the old page
     // stopped polling once it had said "installed".
     readonly property bool conditionChecked: Number(conditionStamp) > 0
+    // The timer has the same marker condition. On a seeded system it is
+    // skipped at boot and never starts the service, so the service's own
+    // condition is never checked. The timer's result is the one to read.
+    readonly property bool timerChecked: Number(timerConditionStamp) > 0
+    readonly property bool seededAtBoot: (timerChecked && (timerCondition === "false" || timerCondition === "no"))
+        || (conditionChecked && (conditionResult === "false" || conditionResult === "no"))
     // Between retries systemd reports activating/auto-restart. That is a
     // download that failed and waits for the network, not one in progress.
     readonly property bool waitingToRetry: subState === "auto-restart"
@@ -49,8 +58,7 @@ Welcome.Page {
     }
     readonly property bool serviceExited: serviceResult === "success" && Number(exitStamp) > 0
         && (activeState === "inactive" || activeState === "dead" || activeState === "failed")
-    readonly property bool skippedBecauseSeeded: !sawDownload && conditionChecked
-        && (conditionResult === "false" || conditionResult === "no")
+    readonly property bool skippedBecauseSeeded: !sawDownload && seededAtBoot
         && (activeState === "inactive" || activeState === "dead")
         && Number(exitStamp) === 0
         && openedAt > 0 && tick - openedAt >= 20000
@@ -117,10 +125,13 @@ Welcome.Page {
         return ""
     }
 
-    function ask(iface, key, apply, id) {
+    readonly property string servicePath: "/org/freedesktop/systemd1/unit/atropos_2dseed_2dflatpaks_2eservice"
+    readonly property string timerPath: "/org/freedesktop/systemd1/unit/atropos_2dseed_2dflatpaks_2etimer"
+
+    function ask(path, iface, key, apply, id) {
         DBus.SystemBus.asyncCall({
             "service": "org.freedesktop.systemd1",
-            "path": "/org/freedesktop/systemd1/unit/atropos_2dseed_2dflatpaks_2eservice",
+            "path": path,
             "iface": "org.freedesktop.DBus.Properties",
             "member": "Get",
             "signature": "(ss)",
@@ -147,7 +158,9 @@ Welcome.Page {
             "condition": "",
             "result": "",
             "stamp": "0",
-            "checked": "0"
+            "checked": "0",
+            "timerCondition": "",
+            "timerChecked": "0"
         }
         function got(field, value) {
             if (id !== page.pollId) {
@@ -155,7 +168,7 @@ Welcome.Page {
             }
             box[field] = value
             box.n += 1
-            if (box.n < 6) {
+            if (box.n < 8) {
                 return
             }
             const running = box.active === "activating" || box.active === "active"
@@ -170,15 +183,20 @@ Welcome.Page {
             page.serviceResult = box.result
             page.exitStamp = box.stamp
             page.conditionStamp = box.checked
+            page.timerCondition = box.timerCondition
+            page.timerConditionStamp = box.timerChecked
             page.tick = Date.now()
             page.statusKnown = true
         }
-        page.ask("org.freedesktop.systemd1.Unit", "ActiveState", function (v) { got("active", v) }, id)
-        page.ask("org.freedesktop.systemd1.Unit", "SubState", function (v) { got("sub", v) }, id)
-        page.ask("org.freedesktop.systemd1.Unit", "ConditionResult", function (v) { got("condition", v) }, id)
-        page.ask("org.freedesktop.systemd1.Service", "Result", function (v) { got("result", v) }, id)
-        page.ask("org.freedesktop.systemd1.Service", "ExecMainExitTimestamp", function (v) { got("stamp", v) }, id)
-        page.ask("org.freedesktop.systemd1.Unit", "ConditionTimestamp", function (v) { got("checked", v) }, id)
+        const svc = page.servicePath
+        page.ask(svc, "org.freedesktop.systemd1.Unit", "ActiveState", function (v) { got("active", v) }, id)
+        page.ask(svc, "org.freedesktop.systemd1.Unit", "SubState", function (v) { got("sub", v) }, id)
+        page.ask(svc, "org.freedesktop.systemd1.Unit", "ConditionResult", function (v) { got("condition", v) }, id)
+        page.ask(svc, "org.freedesktop.systemd1.Service", "Result", function (v) { got("result", v) }, id)
+        page.ask(svc, "org.freedesktop.systemd1.Service", "ExecMainExitTimestamp", function (v) { got("stamp", v) }, id)
+        page.ask(svc, "org.freedesktop.systemd1.Unit", "ConditionTimestamp", function (v) { got("checked", v) }, id)
+        page.ask(page.timerPath, "org.freedesktop.systemd1.Unit", "ConditionResult", function (v) { got("timerCondition", v) }, id)
+        page.ask(page.timerPath, "org.freedesktop.systemd1.Unit", "ConditionTimestamp", function (v) { got("timerChecked", v) }, id)
     }
 
     Component.onCompleted: openedAt = Date.now()

@@ -1,0 +1,18 @@
+[Unit]
+Description=Start the AtropOS Flatpak download once the system is up
+# The condition is here and not only on the service. A service in
+# multi-user.target whose condition fails is still ordered after its
+# dependencies: once seeded, After=network-online.target held boot for
+# NetworkManager-wait-online (about 6 s) before the check skipped it.
+# A timer whose condition fails pulls in nothing. 01-flatpaks.qml reads
+# this ConditionResult to tell a seeded system from a pending download.
+ConditionPathExists=!/var/lib/atropos/flatpaks-seeded
+
+[Timer]
+# Fires as soon as timers.target starts it. The service then waits for
+# the network on its own, without holding any boot target.
+OnActiveSec=0
+Unit=atropos-seed-flatpaks.service
+
+[Install]
+WantedBy=timers.target

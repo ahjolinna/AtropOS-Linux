@@ -363,6 +363,21 @@ if grep -q 'atropos-seed-flatpaks --missing' "$root/performance/atropos-performa
 else
     bad "Flatpak seeding still runs during package install"
 fi
+# From multi-user.target, the skipped service still held boot for
+# NetworkManager-wait-online. The timer has the condition instead.
+seed=$root/performance/atropos-seed-flatpaks
+if grep -q '^ConditionPathExists=!/var/lib/atropos/flatpaks-seeded$' "$seed.timer" \
+    && grep -q '^WantedBy=timers.target$' "$seed.timer" \
+    && ! grep -q '^\[Install\]' "$seed.service" \
+    && grep -q '^enable atropos-seed-flatpaks.timer$' "$root/performance/80-atropos.preset" \
+    && ! grep -q '^enable atropos-seed-flatpaks.service$' "$root/performance/80-atropos.preset" \
+    && grep -q '%{_unitdir}/atropos-seed-flatpaks.timer$' "$root/performance/atropos-performance.spec" \
+    && grep -q 'disable atropos-seed-flatpaks.service' "$root/performance/atropos-performance.spec" \
+    && grep -q 'atropos_2dseed_2dflatpaks_2etimer' "$root/performance/01-flatpaks.qml"; then
+    ok "a timer starts Flatpak seeding, so a seeded system does not wait for the network at boot"
+else
+    bad "Flatpak seeding is not started by its timer, or the Welcome page does not read the timer"
+fi
 bootloader=$root/performance/atropos-bootloader
 boot_body=$(grep -v '^[[:space:]]*#' "$bootloader" || true)
 if [[ -x $bootloader ]] \

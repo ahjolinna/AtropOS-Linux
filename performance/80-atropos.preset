@@ -16,7 +16,7 @@ enable tuned.service
 enable tuned-ppd.service
 enable systemd-oomd.service
 enable atropos-powertop.service
-enable atropos-seed-flatpaks.service
+enable atropos-seed-flatpaks.timer
 enable thermald.service
 enable atropos-iw-set-regdomain.path
 enable atropos-configure-firefox.path

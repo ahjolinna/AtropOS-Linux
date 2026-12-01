@@ -9,7 +9,7 @@
 
 Name:           atropos-performance
 Version:        0.4.0
-Release:        21
+Release:        22
 Summary:        AtropOS desktop performance defaults
 License:        (GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL) AND Apache-2.0 AND ISC AND CC0-1.0 AND GPL-3.0-or-later AND GPL-2.0-or-later AND LGPL-2.0-or-later
 Group:          System/Base
@@ -98,6 +98,7 @@ Source71:       40-atropos-editor.conf
 Source72:       atropos-editor.sh
 Source73:       49-atropos-desktop.rules
 Source74:       50-blacklist-rndis.conf
+Source75:       atropos-seed-flatpaks.timer
 Requires:       zram-generator
 Requires:       flatpak
 Requires:       systemd-experimental
@@ -164,6 +165,7 @@ install -D -m 0644 %{SOURCE4} %{buildroot}%{_prefix}/lib/systemd/journald.conf.d
 install -D -m 0644 %{SOURCE5} %{buildroot}%{_prefix}/lib/systemd/system-preset/80-atropos.preset
 install -D -m 0755 %{SOURCE6} %{buildroot}%{_libexecdir}/atropos-seed-flatpaks
 install -D -m 0644 %{SOURCE7} %{buildroot}%{_unitdir}/atropos-seed-flatpaks.service
+install -D -m 0644 %{SOURCE75} %{buildroot}%{_unitdir}/atropos-seed-flatpaks.timer
 install -D -m 0644 %{SOURCE8} %{buildroot}%{_datadir}/atropos/flatpak-preinstall.txt
 install -D -m 0644 %{SOURCE9} %{buildroot}%{_prefix}/lib/systemd/oomd.conf.d/00-atropos.conf
 install -D -m 0644 %{SOURCE10} %{buildroot}%{_prefix}/lib/systemd/system/system.slice.d/00-atropos.conf
@@ -250,10 +252,10 @@ mkdir -p %{buildroot}%{_unitdir}/graphical.target.wants
 ln -s ../tuned-ppd.service %{buildroot}%{_unitdir}/graphical.target.wants/tuned-ppd.service
 
 %pre
-%service_add_pre atropos-seed-flatpaks.service atropos-powertop.service atropos-iw-set-regdomain.path atropos-configure-firefox.path atropos-hide-system-disk.service atropos-formcard-overlay.service atropos-bootloader-show.service atropos-bootloader-hide.service
+%service_add_pre atropos-seed-flatpaks.service atropos-seed-flatpaks.timer atropos-powertop.service atropos-iw-set-regdomain.path atropos-configure-firefox.path atropos-hide-system-disk.service atropos-formcard-overlay.service atropos-bootloader-show.service atropos-bootloader-hide.service
 
 %post
-%service_add_post atropos-seed-flatpaks.service atropos-powertop.service atropos-iw-set-regdomain.path atropos-configure-firefox.path atropos-hide-system-disk.service atropos-formcard-overlay.service atropos-bootloader-show.service atropos-bootloader-hide.service
+%service_add_post atropos-seed-flatpaks.service atropos-seed-flatpaks.timer atropos-powertop.service atropos-iw-set-regdomain.path atropos-configure-firefox.path atropos-hide-system-disk.service atropos-formcard-overlay.service atropos-bootloader-show.service atropos-bootloader-hide.service
 # systemd-oomd.service, thermald.service, and transactional-update.timer
 # are owned by other packages, so the preset helper will not select them.
 # Apply 80-atropos.preset directly. The timer is disabled there; the unit
@@ -267,6 +269,14 @@ if [ -x /usr/bin/systemctl ]; then
     systemctl --no-reload preset power-profiles-daemon.service >/dev/null 2>&1 || :
     systemctl --no-reload preset tuned.service >/dev/null 2>&1 || :
     systemctl --no-reload preset tuned-ppd.service >/dev/null 2>&1 || :
+fi
+# Release 21 and older enabled the seeder service in multi-user.target.
+# The timer starts it now, and the preset helper enables the timer as a
+# new unit. The service has no [Install] section left, so remove its
+# old multi-user.target.wants link here. disable removes a link even
+# without one.
+if [ "$1" -ge 2 ] && [ -x /usr/bin/systemctl ]; then
+    systemctl --no-reload disable atropos-seed-flatpaks.service >/dev/null 2>&1 || :
 fi
 # A fresh install leaves the download for atropos-seed-flatpaks.service,
 # so Welcome Center can show it. An upgrade keeps the old marker, which
@@ -293,13 +303,13 @@ if [ ! -e /.kconfig ] && [ ! -e /.profile ]; then
 fi
 
 %preun
-%service_del_preun atropos-seed-flatpaks.service atropos-powertop.service atropos-iw-set-regdomain.path atropos-configure-firefox.path atropos-hide-system-disk.service atropos-formcard-overlay.service atropos-bootloader-show.service atropos-bootloader-hide.service
+%service_del_preun atropos-seed-flatpaks.service atropos-seed-flatpaks.timer atropos-powertop.service atropos-iw-set-regdomain.path atropos-configure-firefox.path atropos-hide-system-disk.service atropos-formcard-overlay.service atropos-bootloader-show.service atropos-bootloader-hide.service
 if [ "$1" -eq 0 ] && [ -x /usr/bin/systemctl ]; then
     systemctl --no-reload disable --no-warn systemd-oomd.service >/dev/null 2>&1 || :
 fi
 
 %postun
-%service_del_postun atropos-seed-flatpaks.service atropos-powertop.service atropos-iw-set-regdomain.path atropos-configure-firefox.path atropos-hide-system-disk.service atropos-formcard-overlay.service atropos-bootloader-show.service atropos-bootloader-hide.service
+%service_del_postun atropos-seed-flatpaks.service atropos-seed-flatpaks.timer atropos-powertop.service atropos-iw-set-regdomain.path atropos-configure-firefox.path atropos-hide-system-disk.service atropos-formcard-overlay.service atropos-bootloader-show.service atropos-bootloader-hide.service
 # The preset file is gone on erase, so MicroOS may enable the timer again.
 if [ "$1" -eq 0 ] && [ -x /usr/bin/systemctl ]; then
     systemctl --no-reload preset transactional-update.timer >/dev/null 2>&1 || :
@@ -328,6 +338,7 @@ fi
 %{_prefix}/lib/systemd/system/user.slice.d/00-atropos.conf
 %{_libexecdir}/atropos-seed-flatpaks
 %{_unitdir}/atropos-seed-flatpaks.service
+%{_unitdir}/atropos-seed-flatpaks.timer
 %{_unitdir}/atropos-powertop.service
 %{_prefix}/lib/disable-usb-autosuspend-for-input-devices
 %dir %{_datadir}/atropos
