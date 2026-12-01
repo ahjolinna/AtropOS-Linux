@@ -1,4 +1,29 @@
 -------------------------------------------------------------------
+Tue Dec 01 14:00:00 UTC 2026 - ahjolinna <ahjolinna@yahoo.com>
+
+- From Bazzite: turn on btrfs dynamic_reclaim and periodic_reclaim for
+  data at boot. Partly empty block groups left by snapshots are
+  relocated when unallocated space runs low, so a write no longer fails
+  with "No space left" while df shows free space.
+- From CachyOS: set khugepaged max_ptes_none to 409. Transparent huge
+  pages are "always" on the openSUSE kernel; huge pages more than 80%
+  empty are no longer built, and the 6.12 THP shrinker splits them.
+- Add net.ipv4.tcp_mtu_probing 1 from Bazzite, so connections over
+  links that drop large packets without telling stop hanging, and
+  net.core.netdev_max_backlog 4096 from CachyOS for bursts on fast
+  links.
+- From CachyOS: cap the dirty page cache of internal hard disks,
+  removable disks, SD cards and eMMC at 256 MiB, so a copy to a slow
+  disk does not queue gigabytes and stall sync, unmount and shutdown.
+  USB disks keep their 16 MiB from 60-usb-dirty-pages-udev.rules; the
+  new rules skip them, so a change event does not raise them again.
+- From CachyOS: drive GCN 1 and GCN 2 AMD GPUs (HD 7000, R7/R9 200)
+  with amdgpu instead of radeon, so they get Vulkan through RADV and
+  run Proton and DXVK. kernel-longterm builds amdgpu with SI and CIK
+  support. The initrd picks it up when it is next built.
+- Release 25. The repository already has 0.4.0-21.1.
+
+-------------------------------------------------------------------
 Tue Dec 01 13:00:00 UTC 2026 - ahjolinna <ahjolinna@yahoo.com>
 
 - Mount btrfs with noatime, from Omarchy 4.6. With the relatime

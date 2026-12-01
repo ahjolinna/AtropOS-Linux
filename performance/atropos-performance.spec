@@ -9,7 +9,7 @@
 
 Name:           atropos-performance
 Version:        0.4.0
-Release:        24
+Release:        25
 Summary:        AtropOS desktop performance defaults
 License:        (GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL) AND Apache-2.0 AND ISC AND CC0-1.0 AND GPL-3.0-or-later AND GPL-2.0-or-later AND LGPL-2.0-or-later
 Group:          System/Base
@@ -102,6 +102,9 @@ Source75:       atropos-seed-flatpaks.timer
 Source76:       60-atropos-shader-cache.conf
 Source77:       atropos-thp.conf
 Source78:       atropos-fstab-noatime
+Source79:       atropos-btrfs-reclaim.conf
+Source80:       61-atropos-writeback-limits.rules
+Source81:       30-atropos-amdgpu.conf
 Requires:       zram-generator
 Requires:       flatpak
 Requires:       systemd-experimental
@@ -192,8 +195,10 @@ install -D -m 0644 %{SOURCE20} %{buildroot}%{_prefix}/etc/transactional-update.c
 install -D -m 0644 %{SOURCE21} %{buildroot}%{_prefix}/lib/modules-load.d/ntsync.conf
 install -D -m 0644 %{SOURCE22} %{buildroot}%{_prefix}/lib/udev/rules.d/60-ioschedulers.rules
 install -D -m 0644 %{SOURCE23} %{buildroot}%{_prefix}/lib/udev/rules.d/60-usb-dirty-pages-udev.rules
+install -D -m 0644 %{SOURCE80} %{buildroot}%{_prefix}/lib/udev/rules.d/61-atropos-writeback-limits.rules
 install -D -m 0755 %{SOURCE24} %{buildroot}%{_prefix}/lib/atropos-usb-dirty-pages
 install -D -m 0644 %{SOURCE25} %{buildroot}%{_prefix}/lib/modprobe.d/20-audio-pm.conf
+install -D -m 0644 %{SOURCE81} %{buildroot}%{_prefix}/lib/modprobe.d/30-atropos-amdgpu.conf
 install -D -m 0644 %{SOURCE26} %{buildroot}%{_prefix}/lib/udev/rules.d/20-audio-pm.rules
 install -D -m 0644 %{SOURCE27} %{buildroot}%{_prefix}/lib/modprobe.d/98-atropos-watchdog.conf
 # /etc, not /usr/lib: only a file of the same name in /etc masks
@@ -233,6 +238,7 @@ install -D -m 0644 %{SOURCE55} %{buildroot}%{_sysconfdir}/plasmalogin.conf
 install -D -m 0644 %{SOURCE56} %{buildroot}%{_datadir}/plasma/plasma-welcome/extra-pages/01-flatpaks.qml
 install -D -m 0644 %{SOURCE57} %{buildroot}%{_prefix}/lib/tmpfiles.d/atropos-tuned-log.conf
 install -D -m 0644 %{SOURCE77} %{buildroot}%{_prefix}/lib/tmpfiles.d/atropos-thp.conf
+install -D -m 0644 %{SOURCE79} %{buildroot}%{_prefix}/lib/tmpfiles.d/atropos-btrfs-reclaim.conf
 install -D -m 0644 %{SOURCE68} %{buildroot}%{_unitdir}/tuned-ppd.service.d/10-atropos-tuned-ppd.conf
 install -D -m 0644 %{SOURCE70} %{buildroot}%{_unitdir}/thermald.service.d/10-atropos-thermald-intel.conf
 install -D -m 0644 %{SOURCE71} %{buildroot}%{_prefix}/lib/environment.d/40-atropos-editor.conf
@@ -389,6 +395,7 @@ fi
 %{_prefix}/lib/modules-load.d/ntsync.conf
 %dir %{_prefix}/lib/modprobe.d
 %{_prefix}/lib/modprobe.d/20-audio-pm.conf
+%{_prefix}/lib/modprobe.d/30-atropos-amdgpu.conf
 %{_prefix}/lib/modprobe.d/98-atropos-watchdog.conf
 %dir %{_sysconfdir}/modprobe.d
 %config(noreplace) %{_sysconfdir}/modprobe.d/50-blacklist-rndis.conf
@@ -397,6 +404,7 @@ fi
 %{_prefix}/lib/udev/rules.d/20-audio-pm.rules
 %{_prefix}/lib/udev/rules.d/60-ioschedulers.rules
 %{_prefix}/lib/udev/rules.d/60-usb-dirty-pages-udev.rules
+%{_prefix}/lib/udev/rules.d/61-atropos-writeback-limits.rules
 %{_prefix}/lib/udev/rules.d/85-iw-regulatory.rules
 %{_prefix}/lib/udev/rules.d/60-openrgb.rules
 %dir %{_prefix}/lib/sysusers.d
@@ -456,6 +464,7 @@ fi
 %dir %{_prefix}/lib/tmpfiles.d
 %{_prefix}/lib/tmpfiles.d/atropos-tuned-log.conf
 %{_prefix}/lib/tmpfiles.d/atropos-thp.conf
+%{_prefix}/lib/tmpfiles.d/atropos-btrfs-reclaim.conf
 %dir %{_unitdir}/tuned-ppd.service.d
 %{_unitdir}/tuned-ppd.service.d/10-atropos-tuned-ppd.conf
 %dir %{_unitdir}/thermald.service.d

@@ -393,6 +393,25 @@ if grep -q '^MESA_SHADER_CACHE_MAX_SIZE=${MESA_SHADER_CACHE_MAX_SIZE:-4G}$' "$ro
 else
     bad "shader cache, sysctl, or khugepaged setting is missing"
 fi
+# Bazzite and CachyOS: btrfs reclaim, THP shrinker, network sysctls,
+# writeback caps for slow internal disks, amdgpu for GCN 1 and 2.
+perf=$root/performance
+if grep -q '^w /sys/fs/btrfs/\*/allocation/data/dynamic_reclaim - - - - 1$' "$perf/atropos-btrfs-reclaim.conf" \
+    && grep -q '^w /sys/fs/btrfs/\*/allocation/data/periodic_reclaim - - - - 1$' "$perf/atropos-btrfs-reclaim.conf" \
+    && grep -q 'khugepaged/max_ptes_none - - - - 409$' "$perf/atropos-thp.conf" \
+    && grep -q '^net.ipv4.tcp_mtu_probing = 1$' "$perf/11-atropos-performance.conf" \
+    && grep -q '^net.core.netdev_max_backlog = 4096$' "$perf/11-atropos-performance.conf" \
+    && [[ $(grep -c 'ENV{ID_BUS}!="usb"' "$perf/61-atropos-writeback-limits.rules") -eq 3 ]] \
+    && [[ $(grep -c 'ATTR{bdi/max_bytes}="268435456"' "$perf/61-atropos-writeback-limits.rules") -eq 3 ]] \
+    && grep -q '^options amdgpu si_support=1 cik_support=1$' "$perf/30-atropos-amdgpu.conf" \
+    && grep -q '^options radeon si_support=0 cik_support=0$' "$perf/30-atropos-amdgpu.conf" \
+    && grep -q 'tmpfiles.d/atropos-btrfs-reclaim.conf$' "$perf/atropos-performance.spec" \
+    && grep -q 'rules.d/61-atropos-writeback-limits.rules$' "$perf/atropos-performance.spec" \
+    && grep -q 'modprobe.d/30-atropos-amdgpu.conf$' "$perf/atropos-performance.spec"; then
+    ok "btrfs reclaim, THP shrinker, MTU probing, slow-disk writeback caps, and amdgpu for GCN 1/2 are shipped"
+else
+    bad "one of the Bazzite or CachyOS tweaks is missing from its file or the spec"
+fi
 bootloader=$root/performance/atropos-bootloader
 boot_body=$(grep -v '^[[:space:]]*#' "$bootloader" || true)
 if [[ -x $bootloader ]] \
