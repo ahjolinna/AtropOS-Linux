@@ -345,6 +345,15 @@ p { margin: 0; text-wrap: pretty; }
 .shelf > div { padding: 1rem 0 1.05rem; border-top: 1px solid var(--line-soft); }
 .shelf dt { color: var(--dim); font: 500 0.72rem var(--sans); letter-spacing: 0.14em; text-transform: uppercase; }
 .shelf dd { margin: 0.2rem 0 0; font-size: 1.25rem; }
+.shelf dd a {
+  color: var(--ink);
+  text-decoration: underline;
+  text-decoration-color: transparent;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 0.22em;
+  transition: color 0.2s, text-decoration-color 0.2s;
+}
+.shelf dd a:hover { color: var(--gold-hi); text-decoration-color: var(--gold); }
 .aside { max-width: 40rem; margin: 2.2rem auto 0; text-align: center; color: var(--muted); font-style: italic; }
 
 /* Short features under a gold hairline. */
