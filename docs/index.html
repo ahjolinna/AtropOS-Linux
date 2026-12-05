@@ -1,131 +1,279 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>AtropOS</title>
-  <meta name="description" content="Powered by openSUSE. Sealed by AtropOS. A calm, current desktop you sit down at every day.">
-  <link rel="icon" href="https://raw.githubusercontent.com/ahjolinna/AtropOS-Linux/main/products/AtropOS.svg">
-  <style>
-    :root {
-      color-scheme: dark;
-      --bg: #0b1016;
-      --ink: #f4efe8;
-      --muted: #c8bfb4;
-      --rose: #c7080b;
-      --line: rgba(244, 239, 232, 0.12);
-    }
-    * { box-sizing: border-box; }
-    body {
-      margin: 0;
-      background:
-        radial-gradient(900px 420px at 50% -10%, rgba(91, 44, 140, 0.35), transparent 60%),
-        var(--bg);
-      color: var(--ink);
-      font: 1.125rem/1.6 Georgia, "Source Serif Pro", serif;
-    }
-    main {
-      width: min(920px, calc(100% - 2.5rem));
-      margin: 0 auto;
-      padding: 3.5rem 0 5rem;
-    }
-    .mark {
-      width: 4.5rem;
-      height: auto;
-      display: block;
-      margin: 0 auto 1.25rem;
-    }
-    h1, h2, p { text-align: center; }
-    h1 {
-      margin: 0;
-      font-weight: 500;
-      font-size: clamp(3rem, 8vw, 5rem);
-      letter-spacing: 0.04em;
-    }
-    .tagline {
-      margin: 0.4rem 0 2rem;
-      color: var(--muted);
-      font-style: italic;
-    }
-    .shot {
-      width: 100%;
-      border-radius: 1rem;
-      display: block;
-      box-shadow: 0 30px 80px rgba(0, 0, 0, 0.45);
-    }
-    .download {
-      display: inline-block;
-      margin: 1.75rem 0 0.4rem;
-      padding: 0.9rem 1.6rem;
-      background: var(--rose);
-      color: white;
-      text-decoration: none;
-      font: 600 1rem/1 ui-sans-serif, system-ui, sans-serif;
-      letter-spacing: 0.04em;
-      border-radius: 999px;
-    }
-    .download:hover { filter: brightness(1.08); }
-    .lead {
-      margin: 2.5rem auto 0;
-      max-width: 38rem;
-      font-size: 1.35rem;
-      line-height: 1.45;
-    }
-    section {
-      margin-top: 3rem;
-      padding-top: 2rem;
-      border-top: 1px solid var(--line);
-    }
-    h2 {
-      margin: 0 0 0.8rem;
-      font-weight: 500;
-      font-size: 1.6rem;
-    }
-    section p {
-      margin: 0.8rem auto 0;
-      max-width: 38rem;
-      color: var(--muted);
-    }
-    .cta { text-align: center; }
-  </style>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AtropOS — What Fate seals, nothing unravels</title>
+<meta name="description" content="AtropOS is a free Linux desktop that stays fresh and holds its shape: new software every month from openSUSE, sealed in one clean cut, with the version before always kept.">
+<meta name="theme-color" content="#09080b">
+<meta property="og:title" content="AtropOS — What Fate seals, nothing unravels">
+<meta property="og:description" content="A free Linux desktop that stays fresh and holds its shape. Powered by openSUSE, sealed by AtropOS.">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://ahjolinna.github.io/AtropOS-Linux/">
+<meta property="og:image" content="https://raw.githubusercontent.com/ahjolinna/AtropOS-Linux/main/screenshots/desktop.png">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="crown.svg" type="image/svg+xml">
+<link rel="stylesheet" href="style.css">
+<script>document.documentElement.classList.add('js')</script>
+<script src="site.js" defer></script>
 </head>
 <body>
-  <main>
-    <img class="mark" src="https://raw.githubusercontent.com/ahjolinna/AtropOS-Linux/main/products/AtropOS.svg" alt="">
-    <h1>AtropOS</h1>
-    <p class="tagline">Powered by openSUSE • Sealed by AtropOS</p>
-    <img class="shot" src="https://raw.githubusercontent.com/ahjolinna/AtropOS-Linux/main/screenshots/desktop.png" alt="The AtropOS desktop">
-    <p class="cta">
-      <a class="download" href="https://download.opensuse.org/repositories/home:/ahjolinna:/images/images/iso/AtropOS_Desktop.x86_64-Online.iso">Download the ISO</a>
-    </p>
-    <p class="lead">Fresh software, stable base. AtropOS takes the rolling openSUSE ecosystem and anchors it with atomic updates and Btrfs snapshots. It’s a half-rolling Linux distribution engineered for predictability, performance, and daily desktop reliability.</p>
+<a class="skip" href="#main">Skip to the content</a>
 
-    <section>
-      <h2>Best of both worlds</h2>
-      <p>Slowroll keeps the desktop current. The LTS kernel keeps the foundation steady. The system itself is immutable: the base updates as one snapshot, and your applications live in Flatpak. You get new software without living on the edge, and a system that comes back if an update goes wrong.</p>
-    </section>
-    <section>
-      <h2>Tuned for the person using it</h2>
-      <p>Sit down and it is already yours. Dark. Quiet. Quick. The evening can be work, or it can be play, and the machine simply keeps up.</p>
-      <p>The first hello is finished before you touch a setting. Aether Dark is waiting, the splash has already played, and Firefox is there with the rest of the day. On battery the machine softens. At the desk it comes alive. Close the lid, walk away, and your place is still there when you come back.</p>
-    </section>
-    <section>
-      <h2>Ready when you play</h2>
-      <p>Pick up a controller and go. The games you already own feel at home, including the Windows ones. The lights on your desk can match your mood. Choose NVIDIA and the picture is ready, resting when you are, awake when the game is.</p>
-    </section>
-    <section>
-      <h2>Updates, from the desktop</h2>
-      <p>Discover on AtropOS can see the system update and apply it as one snapshot. This is a proof of concept: one system update, applied cleanly, with the restart left to you. Flatpak applications keep updating on their own.</p>
-      <p>The version you were using stays. If the new one is not the one you want, start the previous version and the desktop is as you left it.</p>
-    </section>
-    <section>
-      <h2>A quiet checkup</h2>
-      <p>Each boot, AtropOS looks the system over and sets right the settings that have drifted. Your files stay yours, and the version you are running stays the one you chose.</p>
-    </section>
-    <section>
-      <h2>A way back</h2>
-      <p>Atychia is there when Plasma sticks. One chord opens a recovery screen and can return you to the session you were in.</p>
-    </section>
-  </main>
+<svg class="sprite" width="0" height="0" aria-hidden="true" focusable="false">
+  <defs>
+    <linearGradient id="royal" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#a678dc"/>
+      <stop offset="0.55" stop-color="#6d38a6"/>
+      <stop offset="1" stop-color="#5b2c8c"/>
+    </linearGradient>
+  </defs>
+  <symbol id="crown" viewBox="0 0 128 128"><path fill-rule="evenodd" d="M64 6 74 58 86 28 96 66 118 48 108 96 104 112H24L20 96 10 48 32 66 42 28 54 58ZM64 48 58 78H70ZM86 52 80 78H92ZM42 52 36 78H48Z"/></symbol>
+  <symbol id="i-download" viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M12 3v12m0 0-5-5m5 5 5-5M4 20h16"/></symbol>
+  <symbol id="i-code" viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="m8 7-5 5 5 5m8-10 5 5-5 5M14 4l-4 16"/></symbol>
+  <symbol id="i-back" viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M9 14 4 9l5-5M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></symbol>
+</svg>
+
+<header class="nav" id="nav">
+  <div class="wrap nav-inner">
+    <a class="brand" href="#top"><svg class="brand-crown" width="26" height="26" aria-hidden="true"><use href="#crown"/></svg><span>AtropOS</span></a>
+    <nav class="nav-links" aria-label="Sections">
+      <a href="#how">How it works</a>
+      <a href="#desktop">Desktop</a>
+      <a href="#play">Games</a>
+      <a href="#updates">Updates</a>
+      <a href="#safety">Peace of mind</a>
+    </nav>
+    <a class="btn btn-crimson btn-small" href="#download">Download</a>
+  </div>
+</header>
+
+<main id="main">
+  <section class="hero" id="top">
+    <div class="wrap hero-inner">
+      <div class="crest" aria-hidden="true">
+        <svg class="crest-crown" width="104" height="104"><use href="#crown"/></svg>
+      </div>
+      <h1 class="title">AtropOS</h1>
+      <p class="tagline"><span>Powered by openSUSE</span><i></i><span>Sealed by AtropOS</span></p>
+      <p class="headline">What Fate seals, nothing unravels.</p>
+      <p class="lead">In Greek myth, Atropos was the Fate who could not be turned. AtropOS is the Linux desktop that won’t be bent out of shape: its core is sealed, every update lands in one clean cut, and the version you had before is always kept. Fresh software every month, on a system that stays as dependable as the day you installed it.</p>
+      <div class="cta">
+        <a class="btn btn-crimson btn-big" href="#download">
+          <svg class="icon" width="20" height="20" aria-hidden="true"><use href="#i-download"/></svg>
+          <span class="label">Download AtropOS<small>Free · for 64-bit PCs</small></span>
+        </a>
+        <a class="btn btn-ghost btn-big" href="#how"><span class="label">See how it works<small>Spun, measured, sealed</small></span></a>
+      </div>
+    </div>
+
+    <figure class="showcase reveal">
+      <a class="shot" href="https://raw.githubusercontent.com/ahjolinna/AtropOS-Linux/main/screenshots/desktop.png" data-lightbox="img/desktop-1920.webp" aria-label="Open the screenshot at full size">
+        <img src="img/desktop-1920.webp" srcset="img/desktop-1100.webp 1100w, img/desktop-1920.webp 1920w" sizes="(min-width: 1180px) 1080px, 92vw" width="1920" height="1080" fetchpriority="high" alt="The AtropOS desktop: KDE Plasma in Aether Dark, with the application launcher and the Dolphin file manager open over a crimson and gold wallpaper of Atropos on her throne">
+      </a>
+    </figure>
+  </section>
+
+  <section class="section" id="how">
+    <div class="wrap">
+      <header class="head reveal">
+        <span class="thread" aria-hidden="true"></span>
+        <p class="eyebrow">How it works</p>
+        <h2>Spun, measured, sealed.</h2>
+        <p>The ancient Greeks told of three Fates. One spun the thread of life, one measured it, and one, Atropos, made it final. Every AtropOS update follows the same path.</p>
+      </header>
+      <ol class="fates reveal">
+        <li>
+          <span class="node"><span>I</span></span>
+          <p class="who">Clotho spins</p>
+          <h3>Fresh from openSUSE</h3>
+          <p>One of Linux’s longest-running communities builds the newest desktop, apps and drivers.</p>
+        </li>
+        <li>
+          <span class="node"><span>II</span></span>
+          <p class="who">Lachesis measures</p>
+          <h3>Given time to settle</h3>
+          <p>Through openSUSE Slowroll, big upgrades arrive about once a month, after they have proven themselves. Security fixes don’t wait. New, but never raw.</p>
+        </li>
+        <li class="sealed">
+          <span class="node"><svg width="18" height="18" aria-hidden="true"><use href="#crown"/></svg></span>
+          <p class="who">Atropos seals</p>
+          <h3>Sealed in one piece</h3>
+          <p>AtropOS locks it all into a single read-only system. An update is prepared on the side and applies completely or not at all.</p>
+        </li>
+      </ol>
+    </div>
+  </section>
+
+  <section class="section" id="desktop">
+    <div class="wrap">
+      <header class="head reveal">
+        <span class="thread" aria-hidden="true"></span>
+        <p class="eyebrow">Your desktop</p>
+        <h2>Yours from the first hello.</h2>
+        <p>Switch it on and the hard part is already done. A calm, dark desktop greets you, Firefox is ready, and the everyday apps arrive on their own in the first few minutes.</p>
+      </header>
+
+      <dl class="shelf reveal" aria-label="Apps that come with AtropOS">
+        <div><dt>Web</dt><dd>Firefox</dd></div>
+        <div><dt>Documents &amp; PDFs</dt><dd>Okular</dd></div>
+        <div><dt>Photos</dt><dd>Koko</dd></div>
+        <div><dt>Music</dt><dd>Elisa</dd></div>
+        <div><dt>Video</dt><dd>MPC-Qt</dd></div>
+        <div><dt>Calendar</dt><dd>Merkuro</dd></div>
+        <div><dt>Passwords</dt><dd>KeepSecret</dd></div>
+        <div><dt>Scanning</dt><dd>Skanlite</dd></div>
+        <div><dt>Notes</dt><dd>KWrite</dd></div>
+        <div><dt>Drawing</dt><dd>KolourPaint</dd></div>
+        <div><dt>Calculator</dt><dd>KCalc</dd></div>
+        <div><dt>A quiet game</dt><dd>KMahjongg</dd></div>
+      </dl>
+      <p class="aside reveal">Thousands more are a click away in Discover, the app store. Every app lives apart from the system underneath, so installing one can’t break your desktop.</p>
+
+      <div class="facets four">
+        <article class="facet reveal" style="--i:0">
+          <p class="label">Unplugged</p>
+          <h3>On battery, it sips.</h3>
+          <p>Away from the wall, AtropOS eases off to make the charge last.</p>
+        </article>
+        <article class="facet reveal" style="--i:1">
+          <p class="label">At the desk</p>
+          <h3>Plugged in, it soars.</h3>
+          <p>At the desk it comes alive, with power for work, play and everything between.</p>
+        </article>
+        <article class="facet reveal" style="--i:2">
+          <p class="label">Lid closed</p>
+          <h3>Pick up the thread.</h3>
+          <p>Close the lid, walk away, and your place is still there when you come back.</p>
+        </article>
+        <article class="facet reveal" style="--i:3">
+          <p class="label">Breaks</p>
+          <h3>Rest your eyes.</h3>
+          <p>Been at it too long? A gentle reminder tells you to look away and stretch.</p>
+        </article>
+      </div>
+    </div>
+  </section>
+
+  <section class="section" id="play">
+    <div class="wrap">
+      <header class="head reveal">
+        <span class="thread" aria-hidden="true"></span>
+        <p class="eyebrow">Games</p>
+        <h2>Ready when you play.</h2>
+        <p>Pick up a controller and go. Steam and the Windows games you already own feel right at home, so the evening can be for play.</p>
+      </header>
+      <div class="facets three">
+        <article class="facet reveal" style="--i:0">
+          <p class="label">NVIDIA</p>
+          <h3>Sorted from the start.</h3>
+          <p>Tick one box when you install, and the driver is there from the very first boot. If an update ever arrives before its NVIDIA driver, AtropOS keeps starting the version that works and tells you so.</p>
+        </article>
+        <article class="facet reveal" style="--i:1">
+          <p class="label">Controllers</p>
+          <h3>Plug in and play.</h3>
+          <p>Controllers are recognised out of the box. The graphics card rests when you do and wakes when the game does.</p>
+        </article>
+        <article class="facet reveal" style="--i:2">
+          <p class="label">Lighting</p>
+          <h3>Set the mood.</h3>
+          <p>Add OpenRGB from Discover and your keyboard, mouse and case lights can finally match.</p>
+        </article>
+      </div>
+    </div>
+  </section>
+
+  <section class="section" id="updates">
+    <div class="wrap">
+      <header class="head reveal">
+        <span class="thread" aria-hidden="true"></span>
+        <p class="eyebrow">Discover <span class="pill">Proof of concept</span></p>
+        <h2>Update without tempting fate.</h2>
+        <p>System updates come through Discover, just like your apps. One click prepares the new version in the background, in one clean cut, while you carry on working. You choose when to restart. Apps keep updating on their own.</p>
+      </header>
+      <div class="timeline-wrap reveal">
+        <ol class="timeline">
+          <li class="snap"><span class="node"></span><strong>The version you’re on</strong><span>Kept, untouched</span></li>
+          <li class="snap new"><span class="node"></span><strong>The new version</strong><span>Prepared in one piece</span></li>
+          <li class="snap"><span class="node"></span><strong>Restart</strong><span>Whenever it suits you</span></li>
+        </ol>
+        <div class="return" aria-hidden="true"><span class="arc"></span></div>
+        <p class="return-note"><svg class="icon" width="20" height="20" aria-hidden="true"><use href="#i-back"/></svg>Not the one you want? Hold Space as the PC starts and pick the previous version.</p>
+      </div>
+      <p class="after reveal">The thread you were on is never cut. Go back, and your desktop, files and settings are just as you left them.</p>
+    </div>
+  </section>
+
+  <section class="section" id="safety">
+    <div class="wrap">
+      <header class="head reveal">
+        <span class="thread" aria-hidden="true"></span>
+        <p class="eyebrow">Peace of mind</p>
+        <h2>Never hanging by a thread.</h2>
+        <p>AtropOS quietly looks after itself, so you don’t have to.</p>
+      </header>
+      <div class="facets two">
+        <article class="facet reveal" style="--i:0">
+          <p class="label">Self-care</p>
+          <h3>A quiet checkup at every start.</h3>
+          <p>Each time it boots, AtropOS looks itself over and puts back any settings that have drifted. Your files are never touched.</p>
+        </article>
+        <article class="facet reveal" style="--i:1">
+          <p class="label">Rescue</p>
+          <h3>A way out of any freeze.</h3>
+          <p>If the desktop ever locks up, press the rescue keys. A recovery screen appears and can bring your session back.</p>
+          <p class="keys"><kbd>Ctrl</kbd><span>+</span><kbd>Alt</kbd><span>+</span><kbd>Shift</kbd><span>+</span><kbd>Esc</kbd></p>
+        </article>
+        <article class="facet reveal" style="--i:2">
+          <p class="label">Responsive</p>
+          <h3>Calm under pressure.</h3>
+          <p>When memory runs short, AtropOS steps in before the whole desktop grinds to a halt.</p>
+        </article>
+        <article class="facet reveal" style="--i:3">
+          <p class="label">Protected</p>
+          <h3>Locked down by design.</h3>
+          <p>The core is read-only and guarded by SELinux, and the installer can encrypt your whole disk.</p>
+        </article>
+      </div>
+    </div>
+  </section>
+
+  <section class="final" id="download">
+    <div class="wrap final-inner reveal">
+      <svg class="final-crown" width="64" height="64" aria-hidden="true"><use href="#crown"/></svg>
+      <h2>Seal your fate.</h2>
+      <p>AtropOS is free and open source. Download the installer, write it to a USB stick, and start your PC from it.</p>
+      <div class="cta">
+        <a class="btn btn-crimson btn-big" href="https://download.opensuse.org/repositories/home:/ahjolinna:/images/images/iso/AtropOS_Desktop.x86_64-Online.iso">
+          <svg class="icon" width="20" height="20" aria-hidden="true"><use href="#i-download"/></svg>
+          <span class="label">Download the installer<small>ISO · 64-bit PC (x86_64)</small></span>
+        </a>
+        <a class="btn btn-ghost btn-big" href="https://github.com/ahjolinna/AtropOS-Linux">
+          <svg class="icon" width="20" height="20" aria-hidden="true"><use href="#i-code"/></svg>
+          <span class="label">Source code<small>on GitHub</small></span>
+        </a>
+      </div>
+      <p class="fine">The installer fetches the freshest packages as it goes, so keep the PC connected to the internet. Have an NVIDIA card? Tick NVIDIA in the software choices.</p>
+      <p class="hood"><span>Under the hood</span>openSUSE Slowroll · Longterm Linux kernel · KDE Plasma 6 · Btrfs snapshots · Flatpak &amp; Flathub · SELinux · Agama installer</p>
+    </div>
+  </section>
+</main>
+
+<footer class="footer">
+  <div class="wrap footer-inner">
+    <a class="brand" href="#top"><svg class="brand-crown" width="22" height="22" aria-hidden="true"><use href="#crown"/></svg><span>AtropOS</span></a>
+    <p>An independent project built on openSUSE Slowroll and KDE Plasma.</p>
+    <nav aria-label="Project links">
+      <a href="https://github.com/ahjolinna/AtropOS-Linux">GitHub</a>
+      <a href="https://github.com/ahjolinna/AtropOS-Linux/issues">Report a problem</a>
+      <a href="https://build.opensuse.org/project/show/home:ahjolinna">Packages</a>
+    </nav>
+  </div>
+</footer>
+
+<dialog class="lightbox" id="lightbox" aria-label="Screenshot">
+  <button class="close" type="button" aria-label="Close">×</button>
+  <img alt="The AtropOS desktop at full size">
+</dialog>
 </body>
 </html>
