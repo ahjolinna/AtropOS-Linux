@@ -645,6 +645,14 @@ if grep -q 'Disk passphrase' "$ply/atropos.script" \
 else
     bad "plymouth script hides an empty passphrase"
 fi
+if grep -q 'gear_key = -1;' "$ply/atropos.script" \
+    && grep -q 'text_key = -1;' "$ply/atropos.script" \
+    && grep -q 'show_gear(gear_frames - 1);' "$ply/atropos.script" \
+    && grep -q '%regenerate_initrd_post' "$root/plymouth/plymouth-theme-atropos.spec"; then
+    ok "plymouth keeps painting the finished gear and slogan, and the initrd is rebuilt"
+else
+    bad "the finished Plymouth frame is not painted again"
+fi
 if [[ ! -d $root/plymouth/theme ]]; then
     skipped "plymouth/theme is not here, so the tarball cannot be compared with it"
 elif diff -rq -x COPYING -x README.md "$ply" "$root/plymouth/theme" >"$src/plymouth-diff.txt" 2>&1 \
@@ -720,6 +728,18 @@ if grep -q '^Requires:[[:space:]]*libnvidia-egl-wayland21$' "$root/patterns/patt
     ok "NVIDIA installs egl-wayland2 beside egl-wayland1, so plasmashell does not leak sync_file descriptors"
 else
     bad "patterns-atropos-nvidia does not require both libnvidia-egl-wayland21 and libnvidia-egl-wayland1"
+fi
+# The login screen must not wait on this. The theme repaints; this only
+# asks Plymouth to attach the new NVIDIA display.
+if grep -q 'ENV{SYSTEMD_WANTS}="atropos-nvidia-plymouth.service"' "$root/nvidia/99-atropos-nvidia-plymouth.rules" \
+    && grep -q 'DRIVERS=="nvidia"' "$root/nvidia/99-atropos-nvidia-plymouth.rules" \
+    && grep -qx 'ExecStart=-/usr/bin/plymouth show-splash' "$root/nvidia/atropos-nvidia-plymouth.service" \
+    && ! grep -q 'Before=plymouth-quit' "$root/nvidia/atropos-nvidia-plymouth.service" \
+    && ! grep -q 'Before=plasmalogin' "$root/nvidia/atropos-nvidia-plymouth.service" \
+    && grep -q '99-atropos-nvidia-plymouth.rules' "$root/nvidia/atropos-nvidia.spec"; then
+    ok "NVIDIA asks Plymouth to redraw without delaying the login screen"
+else
+    bad "NVIDIA Plymouth redraw delays the login screen or is missing"
 fi
 if grep -q '^enable tuned.service$' "$root/performance/80-atropos.preset" \
     && grep -q 'multi-user.target.wants/tuned.service' "$root/performance/atropos-performance.spec" \

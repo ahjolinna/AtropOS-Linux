@@ -9,7 +9,7 @@
 
 Name:           atropos-nvidia
 Version:        0.1.0
-Release:        9
+Release:        10
 Summary:        AtropOS open NVIDIA G07 driver setup
 License:        GPL-2.0-or-later AND (GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL) AND CC0-1.0
 Group:          System/Base
@@ -26,6 +26,8 @@ Source10:       50-atropos-omit-nouveau.conf
 Source11:       90-atropos-nvidia.snapper
 Source12:       atropos-nvidia-kernel-check
 Source13:       atropos-nvidia-kernel-check.service
+Source14:       atropos-nvidia-plymouth.service
+Source15:       99-atropos-nvidia-plymouth.rules
 # Not openSUSE-repos-Slowroll-NVIDIA. That service enables this URL at
 # the default priority and would replace Slowroll's libOpenCL1.
 
@@ -48,6 +50,8 @@ says so.
 %install
 install -D -m 0644 %{SOURCE4} %{buildroot}%{_prefix}/lib/udev/rules.d/80-nvidia-power-management.rules
 install -D -m 0644 %{SOURCE5} %{buildroot}%{_prefix}/lib/udev/rules.d/99-nvidia-no-freeze-session.rules
+install -D -m 0644 %{SOURCE15} %{buildroot}%{_prefix}/lib/udev/rules.d/99-atropos-nvidia-plymouth.rules
+install -D -m 0644 %{SOURCE14} %{buildroot}%{_unitdir}/atropos-nvidia-plymouth.service
 install -D -m 0644 %{SOURCE6} %{buildroot}%{_unitdir}/systemd-suspend.service.d/10-nvidia-no-freeze-session.conf
 install -D -m 0644 %{SOURCE7} %{buildroot}%{_prefix}/lib/modprobe.d/00-nvidia.conf
 install -D -m 0644 %{SOURCE10} %{buildroot}%{_prefix}/lib/dracut/dracut.conf.d/50-atropos-omit-nouveau.conf
@@ -92,6 +96,8 @@ fi
 %dir %{_prefix}/lib/udev/rules.d
 %{_prefix}/lib/udev/rules.d/80-nvidia-power-management.rules
 %{_prefix}/lib/udev/rules.d/99-nvidia-no-freeze-session.rules
+%{_prefix}/lib/udev/rules.d/99-atropos-nvidia-plymouth.rules
+%{_unitdir}/atropos-nvidia-plymouth.service
 %dir %{_unitdir}/systemd-suspend.service.d
 %{_unitdir}/systemd-suspend.service.d/10-nvidia-no-freeze-session.conf
 %dir %{_prefix}/lib/modprobe.d

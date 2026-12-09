@@ -1,4 +1,12 @@
 -------------------------------------------------------------------
+Wed Dec 09 21:22:33 UTC 2026 - ahjolinna <ahjolinna@yahoo.com>
+
+- Show the boot splash again when the NVIDIA screen comes up. The
+  finished picture was left on the old screen, so you got black until
+  login. The login screen does not wait on this.
+- Release 10. The repository already has 0.1.0-9.1.
+
+-------------------------------------------------------------------
 Tue Dec 01 07:50:00 UTC 2026 - ahjolinna <ahjolinna@yahoo.com>
 
 - Keep a kernel with the NVIDIA driver as the boot default. Slowroll

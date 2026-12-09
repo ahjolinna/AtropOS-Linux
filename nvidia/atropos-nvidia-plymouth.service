@@ -1,0 +1,8 @@
+[Unit]
+Description=Show the finished Plymouth frame on the NVIDIA display
+DefaultDependencies=no
+ConditionPathExists=/run/plymouth/pid
+
+[Service]
+Type=oneshot
+ExecStart=-/usr/bin/plymouth show-splash
