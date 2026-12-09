@@ -1,4 +1,15 @@
 -------------------------------------------------------------------
+Wed Dec 09 21:57:46 UTC 2026 - ahjolinna <ahjolinna@yahoo.com>
+
+- Take a Break from the tray widget. Plasma's D-Bus caller wants the
+  argument list as one signature, "(b)", and the widget sent "b".
+  otiumd rejected the call, and the widget then said otium.service had
+  not started and that a Wayland session was required. The service was
+  running, and scheduled breaks were unaffected. Pause for a number of
+  minutes had the same signature mistake.
+- Release 2. The repository already has 0.1.0-1.2.
+
+-------------------------------------------------------------------
 Tue Dec  1 18:00:00 UTC 2026 - ahjolinna <ahjolinna@yahoo.com>
 
 - New package: break reminders for Plasma on Wayland, after the

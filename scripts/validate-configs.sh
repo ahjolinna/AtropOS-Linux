@@ -1090,6 +1090,16 @@ for member in $(grep -o 'call("[A-Za-z]*"' "$osrc/plasmoid/package/contents/ui/O
               Reload SetActiveWindow; do
     grep -q "Q_SCRIPTABLE .* $member(" "$osrc/daemon/service.h" || otium_missing="$otium_missing $member"
 done
+# Plasma's D-Bus encoder treats the signature as one value. The argument
+# list is a struct. "b" sends TakeBreak with no arguments, otiumd answers
+# UnknownMethod, and the widget used to call that "not a Wayland session".
+if grep -q 'call("TakeBreak", \[longBreak\], "(b)", refresh)' "$osrc/plasmoid/package/contents/ui/OtiumService.qml" \
+    && grep -q 'call("Pause", \[minutes\], "(i)", refresh)' "$osrc/plasmoid/package/contents/ui/OtiumService.qml" \
+    && ! grep -q 'UnknownMethod' "$osrc/plasmoid/package/contents/ui/OtiumService.qml"; then
+    ok "the tray widget calls TakeBreak and Pause with a struct signature"
+else
+    bad "the tray widget's TakeBreak or Pause signature is not a struct, or UnknownMethod still means offline"
+fi
 if [[ -z $otium_missing ]] \
     && grep -q 'QStringLiteral("Reload")' "$osrc/kcm/otiumkcm.cpp" \
     && grep -q '"org.atropos.Otium", "/Otium", "org.atropos.Otium", "SetActiveWindow"' "$osrc/data/kwin-activewindow.js" \
