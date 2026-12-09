@@ -558,6 +558,15 @@ fi
 section "boot command line"
 cmdline_file=$root/performance/00-atropos-cmdline.conf
 cmdline_line=$(grep -E '^[^#]' "$cmdline_file" | tr '\n' ' ')
+# The old path is not a substring of the new one, but "." is a regex
+# wildcard, so match the RPM lines as fixed text.
+if grep -Fq '%{buildroot}%{_prefix}/lib/kernel/cmdline.d/00-atropos-silent.conf' "$root/performance/atropos-performance.spec" \
+    && grep -Fqx '%{_prefix}/lib/kernel/cmdline.d/00-atropos-silent.conf' "$root/performance/atropos-performance.spec" \
+    && ! grep -Fqx '%{_prefix}/kernel/cmdline.d/00-atropos-silent.conf' "$root/performance/atropos-performance.spec"; then
+    ok "silent boot options are in /usr/lib/kernel/cmdline.d, which sdbootutil reads"
+else
+    bad "silent boot options are not where sdbootutil reads them"
+fi
 for token in quiet splash=silent plymouth.ignore-serial-consoles loglevel=3 vt.global_cursor_default=0 nowatchdog systemd.show_status=auto rd.udev.log_level=1 psi=1 security=selinux selinux=1 iommu.passthrough=0 kexec_load_disabled=1; do
     case " $cmdline_line " in
         *" $token "*) ok "cmdline has $token" ;;

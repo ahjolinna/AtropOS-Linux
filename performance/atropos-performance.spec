@@ -9,7 +9,7 @@
 
 Name:           atropos-performance
 Version:        0.4.0
-Release:        28
+Release:        29
 Summary:        AtropOS desktop performance defaults
 License:        (GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL) AND Apache-2.0 AND ISC AND CC0-1.0 AND GPL-3.0-or-later AND GPL-2.0-or-later AND LGPL-2.0-or-later
 Group:          System/Base
@@ -201,7 +201,7 @@ install -D -m 0644 %{SOURCE52} %{buildroot}%{_datadir}/fontconfig/conf.avail/91-
 install -d %{buildroot}%{_sysconfdir}/fonts/conf.d
 ln -s ../../../usr/share/fontconfig/conf.avail/91-atropos-source-fonts.conf \
     %{buildroot}%{_sysconfdir}/fonts/conf.d/91-atropos-source-fonts.conf
-install -D -m 0644 %{SOURCE19} %{buildroot}%{_prefix}/kernel/cmdline.d/00-atropos-silent.conf
+install -D -m 0644 %{SOURCE19} %{buildroot}%{_prefix}/lib/kernel/cmdline.d/00-atropos-silent.conf
 install -D -m 0644 %{SOURCE20} %{buildroot}%{_prefix}/etc/transactional-update.conf.d/atropos.conf
 install -D -m 0644 %{SOURCE21} %{buildroot}%{_prefix}/lib/modules-load.d/ntsync.conf
 install -D -m 0644 %{SOURCE22} %{buildroot}%{_prefix}/lib/udev/rules.d/60-ioschedulers.rules
@@ -434,11 +434,12 @@ fi
 %dir %{_sysconfdir}/fonts
 %dir %{_sysconfdir}/fonts/conf.d
 %{_sysconfdir}/fonts/conf.d/91-atropos-source-fonts.conf
-# sdbootutil reads this directory after /etc/kernel/cmdline. It is not
-# shipped by filesystem or sdbootutil in the OBS build root.
-%dir %{_prefix}/kernel
-%dir %{_prefix}/kernel/cmdline.d
-%{_prefix}/kernel/cmdline.d/00-atropos-silent.conf
+# sdbootutil 1+git20261111 reads /usr/lib/kernel/cmdline.d after
+# /etc/kernel/cmdline. /usr/kernel/cmdline.d is not read. tuned, udev,
+# and dracut own /usr/lib/kernel as mode 0755. Share that mode.
+%dir %attr(0755,root,root) %{_prefix}/lib/kernel
+%dir %attr(0755,root,root) %{_prefix}/lib/kernel/cmdline.d
+%{_prefix}/lib/kernel/cmdline.d/00-atropos-silent.conf
 # transactional-update owns this directory when it is installed. It is not
 # in the OBS build root.
 %dir %{_prefix}/etc/transactional-update.conf.d
