@@ -1,4 +1,13 @@
 -------------------------------------------------------------------
+Wed Dec 09 20:24:52 UTC 2026 - ahjolinna <ahjolinna@yahoo.com>
+
+- Own /usr/share/pixmaps as mode 0555, matching filesystem. The logos
+  package claimed it as 0755, so dup refused the transaction and
+  Discover reported that both packages own that directory. The AtropOS
+  crown stays in distribution-logos.
+- Release 9. The repository already has 20261020-8.1.
+
+-------------------------------------------------------------------
 Tue Dec 01 22:00:00 UTC 2026 - ahjolinna <ahjolinna@yahoo.com>
 
 - Add distribution-logos-AtropOS, a distribution-logos flavour with the

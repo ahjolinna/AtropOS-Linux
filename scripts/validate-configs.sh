@@ -537,6 +537,16 @@ if grep -qx 'Provides:       distribution-logos' <<< "$logos_pkg" \
 else
     bad "distribution-logos-AtropOS lost its provides or obsoletes, or the pattern still requires an openSUSE flavour"
 fi
+# filesystem owns /usr/share/pixmaps as 0555. %defattr's 0755 is a file
+# conflict, and transactional-update then discards the snapshot.
+if grep -qx '%dir %attr(0555,root,root) %{_datadir}/pixmaps' "$root/release/atropos-release.spec" \
+    && grep -qx '%dir %{_datadir}/pixmaps/distribution-logos' "$root/release/atropos-release.spec" \
+    && grep -Fqx '%{_datadir}/pixmaps/distribution-logos/*' "$root/release/atropos-release.spec" \
+    && ! grep -qx '%dir %{_datadir}/pixmaps' "$root/release/atropos-release.spec"; then
+    ok "distribution-logos-AtropOS owns /usr/share/pixmaps as mode 0555"
+else
+    bad "distribution-logos-AtropOS no longer matches filesystem's mode on /usr/share/pixmaps"
+fi
 # Every system update is staged for the next boot, so the "Apply system
 # updates" choice in Software Update stays locked at the backend's mode.
 if grep -qx 'UseOfflineUpdates\[\$i\]=false' "$root/packagekit/discoverrc"; then

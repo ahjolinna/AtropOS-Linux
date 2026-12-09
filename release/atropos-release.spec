@@ -7,7 +7,7 @@
 
 Name:           AtropOS-release
 Version:        20261020
-Release:        8
+Release:        9
 Summary:        AtropOS
 License:        GPL-2.0-or-later
 Group:          System/Fhs
@@ -158,8 +158,10 @@ rpm --import %{_prefix}/lib/rpm/gnupg/keys/gpg-pubkey-home-ahjolinna.asc || :
 
 %files -n distribution-logos-AtropOS
 %defattr(644,root,root,755)
-# The openSUSE flavours leave these directories unowned.
-%dir %{_datadir}/pixmaps
+# filesystem owns /usr/share/pixmaps as mode 0555. A different mode is
+# a file conflict, and a conflict makes transactional-update discard
+# the snapshot.
+%dir %attr(0555,root,root) %{_datadir}/pixmaps
 %dir %{_datadir}/pixmaps/distribution-logos
 %{_datadir}/pixmaps/distribution-logos/*
 
