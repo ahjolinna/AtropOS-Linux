@@ -12,7 +12,7 @@
 
 Name:           otium
 Version:        0.1.0
-Release:        2
+Release:        3
 Summary:        Break reminders for Plasma on Wayland
 License:        GPL-2.0-or-later
 Group:          System/GUI/KDE
@@ -74,9 +74,11 @@ fifth break is a long one of a minute. A notification comes shortly
 before, with Skip and Postpone when they are allowed.
 
 The breaks wait while you are away, the screen is locked or the computer
-sleeps, and time away as long as a break counts as one. A break that
-falls due during a fullscreen game or film, while a listed app is active,
-or in Do Not Disturb mode, is skipped.
+sleeps, and time away as long as a break counts as one. They also wait,
+keeping the time left, while a game is running or a film or show is
+playing. A break that falls due during a fullscreen window, while a
+listed app is active, or in Do Not Disturb mode, is skipped. While a
+break is on screen, sleep and screen locking stay off.
 
 The system tray widget shows the time to the next break, takes one now
 (or on a middle-click), or pauses reminders for a while. System Settings

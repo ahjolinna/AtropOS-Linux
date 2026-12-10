@@ -1,4 +1,15 @@
 -------------------------------------------------------------------
+Thu Dec 10 18:51:30 UTC 2026 - ahjolinna <ahjolinna@yahoo.com>
+
+- While a break is on screen, the computer does not sleep and the screen
+  does not lock on its own, so a long break stays up. The screen still
+  locks after a long break when that option is on.
+- The countdown waits while a game is running, or while a film or show is
+  playing, and the time left until the next break stays. Music does not
+  do this. Both can be switched off.
+- Release 3. The repository already has 0.1.0-1.2.
+
+-------------------------------------------------------------------
 Wed Dec 09 21:57:46 UTC 2026 - ahjolinna <ahjolinna@yahoo.com>
 
 - Take a Break from the tray widget. Plasma's D-Bus caller wants the
