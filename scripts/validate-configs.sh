@@ -1016,6 +1016,18 @@ if [[ -n $phys ]] \
 else
     bad "70-atropos-vole.rules does not match voled's phys string or does not start atropos-vole.service"
 fi
+# An interrupted firmware update re-enumerates as a different product ID.
+# Those IDs have to start voled, and the page has to be able to finish the
+# update, without the bootloader being treated as a mouse to configure.
+if grep -q 'idProduct}=="1971|1983|1967|1981"' "$vsrc/data/70-atropos-vole.rules" \
+    && grep -q 'isBootloaderUsbId' "$vsrc/common/supported.h" \
+    && grep -q 'FlashFirmware' "$vsrc/daemon/service.h" \
+    && grep -q 'chooseUpdater' "$vsrc/kcm/volekcm.h" \
+    && grep -q 'upstream/fw/flasher.cpp' "$vsrc/CMakeLists.txt"; then
+    ok "a mouse left in its firmware bootloader can be updated from System Settings"
+else
+    bad "firmware update is missing the bootloader device, the settings action, or the flasher"
+fi
 if grep -q '^BusName=org.atropos.Vole$' "$vsrc/data/atropos-vole.service.in" \
     && grep -q '^ExecStart=@VOLE_LIBEXECDIR@/atropos-vole/voled$' "$vsrc/data/atropos-vole.service.in" \
     && grep -q '^Name=org.atropos.Vole$' "$vsrc/data/org.atropos.Vole.service" \

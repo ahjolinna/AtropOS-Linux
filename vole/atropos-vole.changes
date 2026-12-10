@@ -1,4 +1,19 @@
 -------------------------------------------------------------------
+Wed Dec 09 23:50:15 UTC 2026 - ahjolinna <ahjolinna@yahoo.com>
+
+- System Settings can update the mouse firmware from the updater
+  program downloaded from the mouse maker. The mouse has to be on its
+  USB-C cable. The page checks the file first and writes nothing
+  during that check. The update then resets the mouse to its factory
+  settings.
+- If an update is interrupted, the mouse stays in its bootloader. The
+  settings page stays available for it, and updating again writes
+  from the start.
+- The XM2w models ask for an extra confirmation. This update has not
+  been run on them.
+- Release 2. The repository already has 0.1.0-1.2.
+
+-------------------------------------------------------------------
 Mon Nov 30 18:00:00 UTC 2026 - ahjolinna <ahjolinna@yahoo.com>
 
 - New package: Endgame Gear wireless mice in Plasma, on vole's

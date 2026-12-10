@@ -4,7 +4,8 @@
 # Endgame Gear wireless mice in Plasma: the battery in the battery widget,
 # and vole-gui's settings in System Settings. Built on the protocol library
 # of https://github.com/johanneszab/vole (MIT), vendored unmodified under
-# upstream/ at commit 4ba29de; see upstream/UPSTREAM.md.
+# upstream/. The protocol is commit 4ba29de; the firmware flasher is
+# commit 8b43440. See upstream/UPSTREAM.md.
 #
 # The tarball is vole/src packed as atropos-vole-%%{version}:
 #   tar -C vole -cJf vole/atropos-vole-0.1.0.tar.xz --sort=name \
@@ -12,7 +13,7 @@
 
 Name:           atropos-vole
 Version:        0.1.0
-Release:        1
+Release:        2
 Summary:        Endgame Gear mouse battery and settings for Plasma
 License:        GPL-2.0-or-later AND MIT
 Group:          Hardware/Other
@@ -66,11 +67,15 @@ warns when it runs low. On its cable the mouse shows as charging.
 
 System Settings > Input Devices > Endgame Gear Mouse sets CPI stages,
 lift-off distance, polling rate, sensor and power options, click filters
-and button actions, and can re-pair the dongle or reset the mouse. The page
-appears when the dongle or the mouse's cable is plugged in.
+and button actions, and can re-pair the dongle or reset the mouse. It can
+also update the firmware from the vendor's own updater program. The mouse
+has to be on its USB-C cable for that, the update resets it to factory
+settings, and an interrupted update leaves it in its bootloader, where the
+same page can update it again from the start. The page appears when the
+dongle, the mouse's cable, or that bootloader is plugged in.
 
-udev starts voled when the dongle or a cabled mouse appears, and it exits
-when they are gone.
+udev starts voled when the dongle, a cabled mouse, or the bootloader
+appears, and it exits when they are gone.
 
 %prep
 %setup -q
