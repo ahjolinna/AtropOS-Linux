@@ -24,7 +24,7 @@
 
 Name:           patterns-atropos
 Version:        0.4.0
-Release:        47
+Release:        48
 Summary:        Patterns for AtropOS
 License:        MIT
 Group:          Metapackages
@@ -411,6 +411,10 @@ Requires:       plasma6-login-manager
 Requires:       plasma6-login-manager-kcm
 # Ctrl+Alt+Shift+Esc session recovery. It returns to the previous TTY.
 Requires:       atychia
+# Break reminders: a tray widget and System Settings > Workspace > Breaks.
+# It replaces the Safe Eyes Flatpak, which atropos-performance removes
+# once from systems that have it.
+Requires:       otium
 Conflicts:      sddm-qt6
 Conflicts:      sddm-kcm6
 # Needed for proper theming support with GTK Flatpaks
@@ -453,7 +457,7 @@ Requires:       systemd-presets-branding-MicroOS
 
 ### Applications
 # RPMs that need to talk to the system directly. Photos, Okular, KWrite,
-# MPC-QT, KCalc, KolourPaint, Safe Eyes, and Firefox come from Flathub
+# MPC-QT, KCalc, KolourPaint, and Firefox come from Flathub
 # through atropos-performance on first boot. Ark is an RPM so Dolphin
 # can open archives with the system service menus.
 Requires:       dolphin
@@ -493,6 +497,9 @@ Requires:       libdisplay-info-tools
 Requires:       clinfo
 Requires:       inxi
 Requires:       conky
+# lsb_release names the distribution from /etc/os-release, for conky
+# configs and scripts that call it.
+Requires:       lsb-release
 Requires:       htop
 Requires:       git
 # GitHub CLI. Slowroll ships this as gh.
@@ -504,6 +511,9 @@ Requires:       unrar
 Requires:       lrzip
 Requires:       android-udev-rules
 Requires:       android-tools
+# Samsung's download mode (Odin protocol), for phones and tablets that
+# fastboot cannot flash. Ships its own udev rule.
+Requires:       heimdall
 # Installed with ENABLED=no. No preset starts ufw.service.
 Requires:       ufw
 # The hunspell package also requires the en_US dictionary.

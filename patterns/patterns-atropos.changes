@@ -1,4 +1,17 @@
 -------------------------------------------------------------------
+Sat Dec 12 20:25:00 UTC 2026 - ahjolinna <ahjolinna@yahoo.com>
+
+- Require otium, the AtropOS break reminders (tray widget, System
+  Settings > Workspace > Breaks). It replaces the Safe Eyes Flatpak,
+  which atropos-performance 0.4.0-30 no longer installs and removes once
+  from systems that have it.
+- Require lsb-release, for /usr/bin/lsb_release. conky configs and
+  scripts that name the distribution call it.
+- Require heimdall, which flashes Samsung phones and tablets in download
+  mode, where fastboot from android-tools does not work.
+- Release 48. The repository already has 0.4.0-47.1.
+
+-------------------------------------------------------------------
 Tue Dec 01 22:00:00 UTC 2026 - ahjolinna <ahjolinna@yahoo.com>
 
 - Require distribution-logos-AtropOS instead of

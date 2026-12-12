@@ -334,7 +334,7 @@ if grep -q '^Name=AetherDark$' "$src/aether/plasma6-theme-aether-dark-0.0.3a/col
 else
     bad "pattern does not require Aether Dark, Kora, and Papirus, or the color scheme id changed"
 fi
-apps='krfb krdc khelpcenter distrobox podman ark'
+apps='krfb krdc khelpcenter distrobox podman ark otium lsb-release heimdall'
 missing=
 for name in $apps; do
     if ! grep -q "^Requires:[[:space:]]*${name}$" "$root/patterns/patterns-atropos.spec"; then
