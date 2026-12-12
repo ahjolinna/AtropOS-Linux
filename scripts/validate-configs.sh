@@ -766,6 +766,24 @@ if grep -q '^enable tuned.service$' "$root/performance/80-atropos.preset" \
 else
     bad "tuned.service is not enabled with tuned-ppd"
 fi
+# HDA power saving stays off in every power profile: same-name overrides
+# of the stock profiles that include them and set only [audio] timeout=0.
+tuned_audio=
+for prof in balanced powersave; do
+    f=$root/performance/atropos-tuned-$prof.conf
+    if ! grep -qx "include=$prof" "$f" 2>/dev/null \
+        || ! grep -qx 'timeout=0' "$f" \
+        || ! grep -q "^install -D -m 0644 %{SOURCE[0-9]*} %{buildroot}%{_sysconfdir}/tuned/profiles/$prof/tuned.conf$" "$root/performance/atropos-performance.spec" \
+        || ! grep -q "^%config(noreplace) %{_sysconfdir}/tuned/profiles/$prof/tuned.conf$" "$root/performance/atropos-performance.spec"; then
+        tuned_audio="$tuned_audio $prof"
+    fi
+done
+if [[ -z $tuned_audio ]] && grep -qx 'options snd_hda_intel power_save=0' "$root/performance/20-audio-pm.conf" \
+    && [[ ! -e $root/performance/20-audio-pm.rules ]]; then
+    ok "HDA power saving is off, and tuned's balanced and powersave keep it off"
+else
+    bad "HDA power saving: tuned override missing or wrong for:${tuned_audio:- none}, or 20-audio-pm changed"
+fi
 if grep -q 'LayoutName coverswitch' "$root/performance/atropos-cover-switch" \
     && grep -q 'Applications are still installing' "$root/performance/01-flatpaks.qml" \
     && grep -q 'readonly property string phase' "$root/performance/01-flatpaks.qml" \

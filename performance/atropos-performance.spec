@@ -9,7 +9,7 @@
 
 Name:           atropos-performance
 Version:        0.4.0
-Release:        30
+Release:        31
 Summary:        AtropOS desktop performance defaults
 License:        (GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL) AND Apache-2.0 AND ISC AND CC0-1.0 AND GPL-3.0-or-later AND GPL-2.0-or-later AND LGPL-2.0-or-later
 Group:          System/Base
@@ -109,6 +109,8 @@ Source83:       80-atropos-user-service.conf
 Source84:       80-atropos-session-oom.conf
 Source85:       atropos-oomd.cil
 Source86:       flatpak-retired.txt
+Source87:       atropos-tuned-balanced.conf
+Source88:       atropos-tuned-powersave.conf
 Requires:       zram-generator
 Requires:       flatpak
 Requires:       systemd-experimental
@@ -251,6 +253,10 @@ install -D -m 0644 %{SOURCE57} %{buildroot}%{_prefix}/lib/tmpfiles.d/atropos-tun
 install -D -m 0644 %{SOURCE77} %{buildroot}%{_prefix}/lib/tmpfiles.d/atropos-thp.conf
 install -D -m 0644 %{SOURCE79} %{buildroot}%{_prefix}/lib/tmpfiles.d/atropos-btrfs-reclaim.conf
 install -D -m 0644 %{SOURCE68} %{buildroot}%{_unitdir}/tuned-ppd.service.d/10-atropos-tuned-ppd.conf
+# The stock balanced and powersave profiles with HDA power saving off.
+# /etc: tuned has no vendor directory that comes before /usr/lib.
+install -D -m 0644 %{SOURCE87} %{buildroot}%{_sysconfdir}/tuned/profiles/balanced/tuned.conf
+install -D -m 0644 %{SOURCE88} %{buildroot}%{_sysconfdir}/tuned/profiles/powersave/tuned.conf
 install -D -m 0644 %{SOURCE70} %{buildroot}%{_unitdir}/thermald.service.d/10-atropos-thermald-intel.conf
 install -D -m 0644 %{SOURCE71} %{buildroot}%{_prefix}/lib/environment.d/40-atropos-editor.conf
 install -D -m 0644 %{SOURCE76} %{buildroot}%{_prefix}/lib/environment.d/60-atropos-shader-cache.conf
@@ -521,6 +527,10 @@ fi
 %{_prefix}/lib/tmpfiles.d/atropos-btrfs-reclaim.conf
 %dir %{_unitdir}/tuned-ppd.service.d
 %{_unitdir}/tuned-ppd.service.d/10-atropos-tuned-ppd.conf
+%dir %{_sysconfdir}/tuned/profiles/balanced
+%config(noreplace) %{_sysconfdir}/tuned/profiles/balanced/tuned.conf
+%dir %{_sysconfdir}/tuned/profiles/powersave
+%config(noreplace) %{_sysconfdir}/tuned/profiles/powersave/tuned.conf
 %dir %{_unitdir}/thermald.service.d
 %{_unitdir}/thermald.service.d/10-atropos-thermald-intel.conf
 %{_prefix}/lib/udev/rules.d/90-atropos-hide-system-disk.rules

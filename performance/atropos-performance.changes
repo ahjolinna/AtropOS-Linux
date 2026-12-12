@@ -1,4 +1,18 @@
 -------------------------------------------------------------------
+Sat Dec 12 21:00:00 UTC 2026 - ahjolinna <ahjolinna@yahoo.com>
+
+- Keep HDA power saving off in every power profile. tuned's stock
+  balanced profile, which tuned-ppd uses for Balanced on mains and,
+  through balanced-battery, on battery, and its powersave profile
+  (Power Saver) set [audio] timeout=10, which undid the power_save=0 in
+  20-audio-pm.conf whenever tuned applied them. Only Performance kept
+  it off. /etc/tuned/profiles/balanced and /etc/tuned/profiles/powersave
+  now include the stock profile of the same name and set only
+  timeout=0; tuned reads /etc/tuned/profiles first and skips the file
+  already read on include, so everything else stays stock.
+- Release 31. The repository already has 0.4.0-30.1.
+
+-------------------------------------------------------------------
 Sat Dec 12 20:25:00 UTC 2026 - ahjolinna <ahjolinna@yahoo.com>
 
 - Stop installing Safe Eyes from Flathub. otium, which patterns-atropos
