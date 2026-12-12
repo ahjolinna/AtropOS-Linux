@@ -1,0 +1,4 @@
+# Flathub applications AtropOS once seeded and has since replaced.
+# atropos-seed-flatpaks removes each one once from systems that have it.
+# Safe Eyes: otium (break reminders) replaces it, as an RPM.
+io.github.slgobinath.SafeEyes

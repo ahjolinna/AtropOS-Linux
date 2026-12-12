@@ -1,4 +1,21 @@
 -------------------------------------------------------------------
+Sat Dec 12 20:25:00 UTC 2026 - ahjolinna <ahjolinna@yahoo.com>
+
+- Stop installing Safe Eyes from Flathub. otium, which patterns-atropos
+  now requires, does its job as an RPM. flatpak-retired.txt lists
+  applications AtropOS has replaced, and atropos-seed-flatpaks removes
+  each once, with the runtimes only it used, then leaves a marker in
+  /var/lib/atropos/flatpaks-retired, so an application the user installs
+  again stays. On an upgrade, --missing also reports a replaced
+  application that is still installed, and the next boot removes it.
+- Remove 20-audio-pm.rules, as KDE Linux did (d12c44f8). It turned HDA
+  power saving back on when running on battery, which brought back the
+  crackling the modprobe option is there to prevent. 20-audio-pm.conf
+  stays. tuned's balanced and powersave profiles still set their own
+  10 second timeout; its comment now says so.
+- Release 30. The repository already has 0.4.0-29.1.
+
+-------------------------------------------------------------------
 Wed Dec 09 21:40:25 UTC 2026 - ahjolinna <ahjolinna@yahoo.com>
 
 - Put the silent boot options where the updated boot menu looks.

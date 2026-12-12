@@ -342,11 +342,16 @@ for name in $apps; do
     fi
 done
 flatpak=$root/performance/flatpak-preinstall.txt
-for id in org.kde.koko io.github.mpc_qt.mpc-qt org.kde.kcalc org.kde.kolourpaint org.kde.merkuro org.kde.elisa org.kde.skanlite org.kde.kmahjongg io.github.slgobinath.SafeEyes; do
+for id in org.kde.koko io.github.mpc_qt.mpc-qt org.kde.kcalc org.kde.kolourpaint org.kde.merkuro org.kde.elisa org.kde.skanlite org.kde.kmahjongg; do
     if ! grep -qx "$id" "$flatpak"; then
         missing="$missing $id"
     fi
 done
+# otium replaces Safe Eyes: not seeded, and removed once where installed.
+if grep -qx 'io.github.slgobinath.SafeEyes' "$flatpak" \
+    || ! grep -qx 'io.github.slgobinath.SafeEyes' "$root/performance/flatpak-retired.txt"; then
+    missing="$missing safeeyes-still-seeded-or-not-retired"
+fi
 if grep -qx 'org.kde.gwenview' "$flatpak" || grep -qx 'org.kde.haruna' "$flatpak" \
     || grep -qx 'org.kde.ark' "$flatpak"; then
     missing="$missing gwenview-or-haruna-or-ark"

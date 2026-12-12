@@ -9,7 +9,7 @@
 
 Name:           atropos-performance
 Version:        0.4.0
-Release:        29
+Release:        30
 Summary:        AtropOS desktop performance defaults
 License:        (GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL) AND Apache-2.0 AND ISC AND CC0-1.0 AND GPL-3.0-or-later AND GPL-2.0-or-later AND LGPL-2.0-or-later
 Group:          System/Base
@@ -46,7 +46,6 @@ Source22:       60-ioschedulers.rules
 Source23:       60-usb-dirty-pages-udev.rules
 Source24:       atropos-usb-dirty-pages
 Source25:       20-audio-pm.conf
-Source26:       20-audio-pm.rules
 Source27:       98-atropos-watchdog.conf
 Source28:       00-atropos-limits.conf
 Source29:       00-atropos-killuserprocesses.conf
@@ -109,6 +108,7 @@ Source82:       80-atropos-accounting.conf
 Source83:       80-atropos-user-service.conf
 Source84:       80-atropos-session-oom.conf
 Source85:       atropos-oomd.cil
+Source86:       flatpak-retired.txt
 Requires:       zram-generator
 Requires:       flatpak
 Requires:       systemd-experimental
@@ -185,6 +185,7 @@ install -D -m 0755 %{SOURCE78} %{buildroot}%{_libexecdir}/atropos-fstab-noatime
 install -D -m 0644 %{SOURCE7} %{buildroot}%{_unitdir}/atropos-seed-flatpaks.service
 install -D -m 0644 %{SOURCE75} %{buildroot}%{_unitdir}/atropos-seed-flatpaks.timer
 install -D -m 0644 %{SOURCE8} %{buildroot}%{_datadir}/atropos/flatpak-preinstall.txt
+install -D -m 0644 %{SOURCE86} %{buildroot}%{_datadir}/atropos/flatpak-retired.txt
 install -D -m 0644 %{SOURCE9} %{buildroot}%{_prefix}/lib/systemd/oomd.conf.d/00-atropos.conf
 install -D -m 0644 %{SOURCE10} %{buildroot}%{_prefix}/lib/systemd/system/system.slice.d/00-atropos.conf
 install -D -m 0644 %{SOURCE11} %{buildroot}%{_prefix}/lib/systemd/system/user.slice.d/00-atropos.conf
@@ -210,7 +211,6 @@ install -D -m 0644 %{SOURCE80} %{buildroot}%{_prefix}/lib/udev/rules.d/61-atropo
 install -D -m 0755 %{SOURCE24} %{buildroot}%{_prefix}/lib/atropos-usb-dirty-pages
 install -D -m 0644 %{SOURCE25} %{buildroot}%{_prefix}/lib/modprobe.d/20-audio-pm.conf
 install -D -m 0644 %{SOURCE81} %{buildroot}%{_prefix}/lib/modprobe.d/30-atropos-amdgpu.conf
-install -D -m 0644 %{SOURCE26} %{buildroot}%{_prefix}/lib/udev/rules.d/20-audio-pm.rules
 install -D -m 0644 %{SOURCE27} %{buildroot}%{_prefix}/lib/modprobe.d/98-atropos-watchdog.conf
 # /etc, not /usr/lib: only a file of the same name in /etc masks
 # suse-module-tools' rndis_host blacklist.
@@ -304,8 +304,9 @@ fi
 # A fresh install leaves the download for atropos-seed-flatpaks.service,
 # so Welcome Center can show it. An upgrade keeps the old marker, which
 # would hide applications added to the list. Drop that marker when one
-# is missing. The next boot installs it. Do not install from this
-# script: that finished before the first login.
+# is missing, or when an application AtropOS has replaced is still
+# installed. The next boot installs or removes it. Do not do either from
+# this script: that finished before the first login.
 if [ "$1" -ge 2 ] && [ -f /var/lib/atropos/flatpaks-seeded ] && [ -x %{_libexecdir}/atropos-seed-flatpaks ]; then
     %{_libexecdir}/atropos-seed-flatpaks --missing || rm -f /var/lib/atropos/flatpaks-seeded
 fi
@@ -418,6 +419,7 @@ fi
 %{_prefix}/lib/disable-usb-autosuspend-for-input-devices
 %dir %{_datadir}/atropos
 %{_datadir}/atropos/flatpak-preinstall.txt
+%{_datadir}/atropos/flatpak-retired.txt
 %dir %{_sysconfdir}/skel/.config
 %{_sysconfdir}/skel/.config/kdeglobals
 %{_sysconfdir}/skel/.config/plasmarc
@@ -454,7 +456,6 @@ fi
 %config(noreplace) %{_sysconfdir}/modprobe.d/50-blacklist-rndis.conf
 %dir %{_prefix}/lib/udev
 %dir %{_prefix}/lib/udev/rules.d
-%{_prefix}/lib/udev/rules.d/20-audio-pm.rules
 %{_prefix}/lib/udev/rules.d/60-ioschedulers.rules
 %{_prefix}/lib/udev/rules.d/60-usb-dirty-pages-udev.rules
 %{_prefix}/lib/udev/rules.d/61-atropos-writeback-limits.rules
