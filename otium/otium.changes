@@ -1,4 +1,22 @@
 -------------------------------------------------------------------
+Sat Dec 12 20:25:00 UTC 2026 - ahjolinna <ahjolinna@yahoo.com>
+
+- Fix the build. Release 3 failed its service test: the fake screen
+  locker and power manager answered on the test's main thread, which
+  was waiting for the otium command, so otiumd's blocking Inhibit call
+  timed out and the break held nothing. They now answer on a thread of
+  their own, as Plasma does from its own process. A break left on
+  screen by that failure also failed the game and film tests after it.
+  otiumd itself is unchanged there. The test's otiumd now ends with the
+  test, so a crash no longer leaves ctest waiting on it.
+- Count MPC-QT, the AtropOS video player, as a film player. Its MPRIS
+  name is org.mpris.MediaPlayer2.MpcQt (MpcQt.instanceN for more
+  windows), which was not on the list, so a film in it did not pause
+  the countdown unless its file name ended in a video extension.
+- Release 4. The repository already has 0.1.0-2.1; release 3 did not
+  build.
+
+-------------------------------------------------------------------
 Thu Dec 10 18:51:30 UTC 2026 - ahjolinna <ahjolinna@yahoo.com>
 
 - While a break is on screen, the computer does not sleep and the screen
