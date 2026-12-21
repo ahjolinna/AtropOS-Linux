@@ -1,4 +1,22 @@
 -------------------------------------------------------------------
+Mon Dec 21 20:40:00 UTC 2026 - ahjolinna <ahjolinna@yahoo.com>
+
+- Check TPM2 disk unlock. When a PCR that the sdbootutil policy binds
+  has moved, for example PCR 7 after a BIOS update reset the Secure
+  Boot keys, the disk asks for its passphrase at every boot and
+  sdbootutil-update-predictions.service fails without saying why.
+  The check names the PCRs that changed and what changes them.
+- atropos-check --fix on a terminal offers to re-seal the disk key:
+  with the recovery PIN through sdbootutil update-predictions, or,
+  after the disk passphrase is shown to open every TPM2 device, by
+  enrolling the TPM2 again. The boot service only reports, because
+  the repair needs a secret that is not stored on disk.
+- Do not report a failed sdbootutil-update-predictions.service when
+  the TPM2 policy was written after that failure.
+- Require cryptsetup and jq.
+- Release 12. The repository already has 0.1.0-11.1.
+
+-------------------------------------------------------------------
 Tue Dec 01 17:00:00 UTC 2026 - ahjolinna <ahjolinna@yahoo.com>
 
 - atropos-collect-logs: build the archive in the root-only work

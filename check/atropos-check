@@ -6,7 +6,9 @@
 #
 # Not repaired here: fstab and mount options, the boot command line
 # (no sdbootutil), and which display manager is enabled. Those wait for
-# the next install or an explicit package update. This is not a
+# the next install or an explicit package update. TPM2 disk unlock is
+# re-sealed only by an interactive --fix, after the user gives the
+# recovery PIN or the disk passphrase. This is not a
 # health-checker plugin: a miss must not roll the snapshot back.
 #
 # SPDX-License-Identifier: MIT
@@ -27,7 +29,8 @@ case "${1:-}" in
     -h|--help)
         echo "Usage: atropos-check [--fix|--boot|eac]"
         echo "  default   report, change nothing, exit 1 when something is wrong"
-        echo "  --fix     apply the safe repairs, then report"
+        echo "  --fix     apply the safe repairs, then report; on a terminal it"
+        echo "            also offers to re-seal TPM2 disk unlock (asks for a secret)"
         echo "  --boot    same repairs, always exit 0 so a miss does not fail boot"
         echo "  eac       report Easy Anti-Cheat Linux v2 readiness and change nothing"
         exit 0
@@ -417,6 +420,177 @@ if [[ -f /etc/selinux/config ]] \
     ok "SELinux config is enforcing targeted"
 else
     bad "SELinux config is not enforcing targeted"
+fi
+
+section "disk unlock (TPM2)"
+# sdbootutil seals the disk key to a systemd-pcrlock policy. When a bound
+# PCR moves outside the values the policy accepts (a BIOS update, new
+# Secure Boot keys or dbx, a changed setting), the TPM2 no longer opens the
+# disk and the passphrase is asked at every boot. The boot-time
+# sdbootutil-update-predictions.service cannot repair that alone: the
+# policy lives in a TPM2 NVIndex, and rewriting it needs the old PCRs or
+# the recovery PIN, which is not on disk by design. So --boot only
+# reports, and an interactive --fix asks the user for a secret.
+pcrlock_json=/var/lib/systemd/pcrlock.json
+
+# Devices in /etc/crypttab that unlock with the TPM2.
+tpm2_crypttab_devices() {
+    local name device key opts
+    [[ -f /etc/crypttab ]] || return 0
+    while read -r name device key opts; do
+        [[ -n $name && $name != \#* ]] || continue
+        [[ ${opts:-} == *tpm2-device* ]] || continue
+        if [[ $device == *=* ]] && command -v findfs >/dev/null 2>&1; then
+            findfs "$device" 2>/dev/null || echo "$device"
+        elif [[ $device == *=* && -x /usr/sbin/findfs ]]; then
+            /usr/sbin/findfs "$device" 2>/dev/null || echo "$device"
+        else
+            echo "$device"
+        fi
+    done < /etc/crypttab
+}
+
+# Bound PCRs whose current value is not one the policy accepts. The same
+# test sdbootutil makes, and the one the TPM2 makes before it unseals.
+tpm2_stale_pcrs() {
+    local bank i current stale=""
+    bank=$(jq -r '.pcrBank // "sha256"' < "$pcrlock_json" 2>/dev/null) || return 1
+    while read -r i; do
+        [[ -r /sys/class/tpm/tpm0/pcr-$bank/$i ]] || continue
+        current=$(tr '[:upper:]' '[:lower:]' < "/sys/class/tpm/tpm0/pcr-$bank/$i")
+        jq -e --arg c "$current" --argjson p "$i" \
+            '.pcrValues[] | select(.pcr == $p) | .values | index($c)' \
+            < "$pcrlock_json" >/dev/null 2>&1 || stale+="${stale:+,}$i"
+    done < <(jq -r '.pcrValues[].pcr' < "$pcrlock_json" 2>/dev/null)
+    echo "$stale"
+}
+
+pcr_meaning() {
+    case "$1" in
+        0) echo "firmware code (a BIOS update changes it)" ;;
+        1) echo "firmware settings (a BIOS setting or boot order change)" ;;
+        2) echo "option ROM code (adding or removing a card)" ;;
+        4) echo "boot loader (a shim or systemd-boot update)" ;;
+        5) echo "partition table" ;;
+        7) echo "Secure Boot state and keys (a BIOS update, Secure Boot toggled, keys or dbx updated)" ;;
+        9) echo "kernel and initrd" ;;
+        *) echo "a boot component" ;;
+    esac
+}
+
+# tpm2+pin when any TPM2 token asks for a PIN at boot. Needs root.
+tpm2_method() {
+    local dev
+    while read -r dev; do
+        [[ -n $dev ]] || continue
+        if cryptsetup luksDump --dump-json-metadata "$dev" 2>/dev/null | jq -e '
+            [ (.tokens // {})[] | select(.type == "systemd-tpm2")
+              | ."tpm2-pin" // false ] | any' >/dev/null 2>&1; then
+            echo "tpm2+pin"
+            return 0
+        fi
+    done < <(tpm2_crypttab_devices)
+    echo "tpm2"
+}
+
+# Ask on the terminal. Returns 0 for yes.
+ask_yes() {
+    local reply
+    read -r -p "        $1 [y/N] " reply < /dev/tty || return 1
+    [[ $reply == [yY] || $reply == [yY][eE][sS] ]]
+}
+
+# The guided repair. Root and a terminal only: it asks for secrets.
+tpm2_guided_fix() {
+    local stale=$1 i choice method pw dev
+    local sdb=(env PATH="/usr/sbin:/usr/bin:$PATH" sdbootutil)
+    echo
+    echo "        The TPM2 no longer opens the disk because these changed:"
+    for i in ${stale//,/ }; do
+        echo "          PCR $i: $(pcr_meaning "$i")"
+    done
+    echo "        Both fixes trust the system as it booted now. If you did not"
+    echo "        update the BIOS or change Secure Boot or boot settings, stop"
+    echo "        here: the boot path may have been altered."
+    ask_yes "Did you make this change, and re-seal the disk to this boot?" || return 1
+    echo "        1) I have the recovery PIN (shown when the disk was encrypted)"
+    echo "        2) I do not have it: enroll the TPM2 again with the disk passphrase"
+    read -r -p "        Choose 1 or 2 (anything else cancels): " choice < /dev/tty || return 1
+    case "$choice" in
+        1)
+            "${sdb[@]}" update-predictions --ask-recovery-pin < /dev/tty
+            ;;
+        2)
+            method=$(tpm2_method)
+            read -r -s -p "        Disk passphrase: " pw < /dev/tty || return 1
+            echo
+            # Unenrolling first leaves the passphrase as the only way in,
+            # so prove it opens every TPM2 device before touching a slot.
+            while read -r dev; do
+                [[ -n $dev ]] || continue
+                if ! printf '%s' "$pw" | cryptsetup open --test-passphrase --key-file=- "$dev" 2>/dev/null; then
+                    echo "        That passphrase does not open $dev. Nothing was changed."
+                    pw=""
+                    return 1
+                fi
+            done < <(tpm2_crypttab_devices)
+            echo "        Set a new recovery PIN when asked, and write it down."
+            CURRENT_PW=$pw "${sdb[@]}" unenroll --method="$method" < /dev/tty \
+                && CURRENT_PW=$pw "${sdb[@]}" enroll --method="$method" --ask-recovery-pin < /dev/tty
+            local status=$?
+            pw=""
+            return $status
+            ;;
+        *)
+            return 1
+            ;;
+    esac
+}
+
+tpm2_devices=$(tpm2_crypttab_devices)
+if [[ -z $tpm2_devices ]]; then
+    skipped "TPM2 disk unlock (no disk in /etc/crypttab unlocks with the TPM2)"
+elif [[ ! -e /dev/tpmrm0 ]]; then
+    bad "/etc/crypttab unlocks with the TPM2, but there is no TPM2 device; check that the TPM is enabled in the BIOS"
+elif ! command -v jq >/dev/null 2>&1; then
+    skipped "TPM2 policy (jq is not installed)"
+elif [[ ! -r $pcrlock_json ]]; then
+    bad "no TPM2 policy in $pcrlock_json, so the disk asks for its passphrase; run: sudo sdbootutil enroll --method=tpm2"
+else
+    stale=$(tpm2_stale_pcrs)
+    predictions=$(systemctl is-failed sdbootutil-update-predictions.service 2>/dev/null || true)
+    if [[ $predictions == failed ]]; then
+        # A failure from before the policy was last written (a re-seal
+        # by hand) is already resolved.
+        failed_at=$(systemctl show --timestamp=unix -P ExecMainExitTimestamp \
+            sdbootutil-update-predictions.service 2>/dev/null || true)
+        failed_at=${failed_at#@}
+        policy_at=$(stat -c %Y "$pcrlock_json" 2>/dev/null || echo 0)
+        if [[ $failed_at =~ ^[0-9]+$ ]] && ((failed_at < policy_at)); then
+            predictions=resolved
+        fi
+    fi
+    if [[ -z $stale ]]; then
+        ok "the TPM2 policy matches this boot, so the disk unlocks without a passphrase"
+        if [[ $predictions == failed ]]; then
+            bad "sdbootutil-update-predictions.service failed; see: journalctl -b -u sdbootutil-update-predictions"
+        fi
+    else
+        what=""
+        for i in ${stale//,/ }; do
+            what+="${what:+; }PCR $i, $(pcr_meaning "$i")"
+        done
+        if ((apply && !boot)) && [[ -t 0 ]] && tpm2_guided_fix "$stale"; then
+            stale=$(tpm2_stale_pcrs)
+            if [[ -z $stale ]]; then
+                fixed "re-sealed the disk key to this boot; the next boot unlocks with the TPM2"
+            else
+                bad "the TPM2 policy still does not accept PCR $stale"
+            fi
+        else
+            bad "the TPM2 no longer opens the disk, so it asks for the passphrase at every boot. Changed: $what. Run: sudo atropos-check --fix"
+        fi
+    fi
 fi
 
 section "PackageKit"

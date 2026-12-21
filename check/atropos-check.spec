@@ -6,7 +6,7 @@
 
 Name:           atropos-check
 Version:        0.1.0
-Release:        11
+Release:        12
 Summary:        Check and repair an installed AtropOS system
 License:        MIT AND Apache-2.0
 Group:          System/Base
@@ -23,6 +23,9 @@ Requires:       mokutil
 Requires:       openssl
 Requires:       sbsigntools
 Requires:       tpm2.0-tools
+# TPM2 disk unlock check and its guided repair
+Requires:       cryptsetup
+Requires:       jq
 # atropos-collect-logs
 Requires:       sudo
 Requires:       tar
@@ -33,7 +36,10 @@ Reports whether an installed AtropOS system still matches the Kalpa and
 Slowroll layout: the btrfs root, the boot command line, the PackageKit
 backend, Discover, Baloo, and the systemd policy. The boot service repairs
 only writable /etc drift. It does not remount disks, rewrite fstab, rewrite
-boot entries, or change the display manager. atropos-check eac reports
+boot entries, or change the display manager. When TPM2 disk unlock
+stops working, for example after a BIOS update, it names what changed,
+and an interactive atropos-check --fix re-seals the disk key after asking
+for the recovery PIN or the disk passphrase. atropos-check eac reports
 Easy Anti-Cheat Linux v2 readiness and changes nothing.
 atropos-collect-logs saves the logs and system information a bug report
 needs into one archive in the home folder.
