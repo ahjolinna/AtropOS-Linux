@@ -12,7 +12,7 @@
 
 Name:           plasma6-applet-atropos-assistant
 Version:        0.1
-Release:        3
+Release:        4
 Summary:        Local AI assistant for Plasma, running Inkling 2 Mini
 License:        GPL-2.0-or-later
 Group:          System/GUI/KDE
@@ -20,6 +20,8 @@ URL:            https://github.com/ahjolinna/AtropOS-Linux
 Source0:        %{name}-%{version}.tar.xz
 BuildArch:      noarch
 BuildRequires:  systemd-rpm-macros
+# %%check compares the agent prompts. It does not need D-Bus.
+BuildRequires:  python3
 # plasmawindowed, the window, and org.kde.plasma.workspace.dbus come from here.
 Requires:       plasma6-workspace
 # Slowroll has no qt6qml() providers. The QML modules ship in these packages.
@@ -75,6 +77,9 @@ install -D -m 0644 server/org.atropos.Assistant.service %{buildroot}%{_datadir}/
 install -D -m 0644 desktop/org.atropos.assistant.desktop %{buildroot}%{_datadir}/applications/org.atropos.assistant.desktop
 install -D -m 0644 desktop/krunner-org.atropos.assistant.desktop %{buildroot}%{_datadir}/krunner/dbusplugins/org.atropos.assistant.desktop
 install -D -m 0644 desktop/atropos-assistant.notifyrc %{buildroot}%{_datadir}/knotifications6/atropos-assistant.notifyrc
+
+%check
+python3 -I tests/test_agents.py
 
 %files
 %defattr(-,root,root)

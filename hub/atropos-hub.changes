@@ -1,0 +1,13 @@
+-------------------------------------------------------------------
+Tue Dec 22 21:00:00 UTC 2026 - ahjolinna <ahjolinna@yahoo.com>
+
+- AtropOS Hub, in System Settings > System Administration. Health
+  combines atropos-check with battery, memory and temperature. The
+  newer kernel can be installed beside the long-term kernel. Snapshots
+  shows which copy is in use and which one starts next, can make
+  another the next start, and can clean up unused snapshots. Disk
+  unlock updates the TPM seal after a BIOS change. The disk passphrase
+  and recovery PIN stay off the command line. Assistant, Q&A, Explain
+  and Write ask the local model when it is already running. None of
+  this restarts the computer.
+- Release 1.

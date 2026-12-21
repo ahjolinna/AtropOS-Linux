@@ -1,4 +1,15 @@
 -------------------------------------------------------------------
+Tue Dec 22 21:00:00 UTC 2026 - ahjolinna <ahjolinna@yahoo.com>
+
+- Two more agents. Explain says what an error, a setting, or a message
+  means, in plain language, and does not propose terminal commands.
+  Write drafts and rewrites text, and does not look at this computer
+  or the web. Assistant and Q&A are unchanged. Tools and web search
+  stay available only for Assistant; Q&A still always searches and
+  cites the results. KRunner uses the same choice.
+- Release 4.
+
+-------------------------------------------------------------------
 Mon Dec 21 22:55:00 UTC 2026 - ahjolinna <ahjolinna@yahoo.com>
 
 - atropos-assistant-server loads the model with --load-mode mmap when

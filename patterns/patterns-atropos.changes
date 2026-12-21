@@ -1,4 +1,12 @@
 -------------------------------------------------------------------
+Tue Dec 22 21:00:00 UTC 2026 - ahjolinna <ahjolinna@yahoo.com>
+
+- Require atropos-hub (System Settings > System Administration >
+  AtropOS Hub): health, the newer kernel, snapshots, and disk unlock
+  after a BIOS change.
+- Release 49. The repository already has 0.4.0-48.
+
+-------------------------------------------------------------------
 Sat Dec 12 20:25:00 UTC 2026 - ahjolinna <ahjolinna@yahoo.com>
 
 - Require otium, the AtropOS break reminders (tray widget, System

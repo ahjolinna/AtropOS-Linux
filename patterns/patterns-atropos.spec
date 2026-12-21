@@ -24,7 +24,7 @@
 
 Name:           patterns-atropos
 Version:        0.4.0
-Release:        48
+Release:        49
 Summary:        Patterns for AtropOS
 License:        MIT
 Group:          Metapackages
@@ -415,6 +415,9 @@ Requires:       atychia
 # It replaces the Safe Eyes Flatpak, which atropos-performance removes
 # once from systems that have it.
 Requires:       otium
+# Health, the newer kernel, snapshots, and disk unlock after a BIOS
+# change. System Settings > System Administration > AtropOS Hub.
+Requires:       atropos-hub
 Conflicts:      sddm-qt6
 Conflicts:      sddm-kcm6
 # Needed for proper theming support with GTK Flatpaks
