@@ -2,15 +2,17 @@
 #
 # Sync the OBS packages a push to main changed. scripts/obs-sync.sh maps
 # directories to packages and explains why this replaces the per-package
-# webhooks. The OBS_TOKEN secret is a runservice token not bound to a
-# package: osc token --create --operation runservice
+# webhooks. A push to testing syncs only the Tyche testing ISO
+# (agama-installer-Tyche), which takes installer/ from that branch. The
+# OBS_TOKEN secret is a runservice token not bound to a package:
+# osc token --create --operation runservice
 # Run by hand (Actions, OBS sync, Run workflow) to sync every package, or
-# only the packages or directories named.
+# only the packages or directories named, of the branch it is run from.
 name: OBS sync
 
 on:
   push:
-    branches: [main]
+    branches: [main, testing]
   workflow_dispatch:
     inputs:
       packages:
@@ -45,4 +47,5 @@ jobs:
           BEFORE: ${{ github.event.before }}
           AFTER: ${{ github.sha }}
           REQUESTED: ${{ inputs.packages }}
+          BRANCH: ${{ github.ref_name }}
         run: bash scripts/obs-sync.sh

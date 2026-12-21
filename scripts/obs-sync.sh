@@ -5,7 +5,8 @@
 #
 # Every OBS package of AtropOS takes its sources from a directory of this
 # repository (<scmsync>...AtropOS-Linux.git?subdir=DIR#main), and OBS does
-# not poll git. One webhook per package ran into GitHub's limit of 20
+# not poll git. The Tyche testing ISO, agama-installer-Tyche, takes
+# installer/ from the testing branch instead (#testing). One webhook per package ran into GitHub's limit of 20
 # webhooks per event at the 21st package. This script maps the changed
 # directories to their packages and triggers just those, with one
 # runservice token that is not bound to a package. It is what
@@ -18,7 +19,9 @@
 #
 # Environment (from the workflow): OBS_TOKEN, EVENT (push or
 # workflow_dispatch), BEFORE, AFTER, REQUESTED (package names or
-# directories for a manual run; empty means all).
+# directories for a manual run; empty means all), BRANCH (the branch
+# pushed or run from: main, the default, or testing). Each branch has its
+# own table: BRANCH=testing scripts/obs-sync.sh --list
 
 set -euo pipefail
 
@@ -52,13 +55,29 @@ zsh-history-substring-search  home:ahjolinna        zsh-history-substring-search
 zsh-syntax-highlighting       home:ahjolinna        zsh-syntax-highlighting
 "
 
+# The packages that follow the testing branch: only the Tyche testing ISO.
+# The rest of a testing push reaches OBS when it is merged into main.
+testing_table="
+installer                     home:ahjolinna:images agama-installer-Tyche
+"
+
+branch=${BRANCH:-main}
+case $branch in
+main) ;;
+testing) table=$testing_table ;;
+*)
+    echo "obs-sync: no OBS package follows the branch '$branch'" >&2
+    exit 1
+    ;;
+esac
+
 rows() { printf '%s\n' "$table" | awk 'NF == 3'; }
 
 # Rows for directories DIR..., in table order, each once.
 rows_for_dirs() {
     local want=" $* "
     rows | while read -r dir prj pkg; do
-        [[ $want == *" $dir "* ]] && printf '%s %s %s\n' "$dir" "$prj" "$pkg"
+        if [[ $want == *" $dir "* ]]; then printf '%s %s %s\n' "$dir" "$prj" "$pkg"; fi
     done
     return 0
 }

@@ -37,13 +37,41 @@ also turn `docs`, `screenshots`, and `scripts` into packages.
 `scripts/obs-sync.sh` has the same table. `scripts/validate-configs.sh`
 fails when a directory with a `.spec` or `.kiwi` file has no row there.
 
+### Tyche, the testing ISO
+
+One package follows the `testing` branch instead of `main`:
+
+| Directory | OBS project | OBS package |
+|---|---|---|
+| installer (branch `testing`) | home:ahjolinna:images | agama-installer-Tyche |
+
+    https://github.com/ahjolinna/AtropOS-Linux.git?subdir=installer#testing
+
+It builds the same Online and Offline flavors. Its kiwi image is named
+`AtropOS_Tyche`, not `AtropOS_Desktop`. Both packages publish into the
+same `images/iso` folder, so with the same name the testing ISO would
+replace `AtropOS_Desktop.x86_64-Online.iso`, the file the README and the
+site link to. Keep the name when merging between the branches.
+
+The testing installer shows Agama in Scuttler (`scuttler-kiosk`).
+`home:ahjolinna:images/scuttler` is a branch of
+`home:Mighty23:Scuttler/scuttler`. It follows that package and builds it
+against Slowroll. The product, `agama-products-atropos`, comes from `main`
+for both ISOs.
+
+`scripts/obs-sync.sh` keeps a table for each branch, and the workflow runs
+on pushes to `main` and `testing`. A push to `testing` syncs only
+agama-installer-Tyche. Its other changes reach OBS when they are merged
+into `main`. To sync Tyche by hand, run the workflow from the `testing`
+branch, or run `osc service remoterun home:ahjolinna:images agama-installer-Tyche`.
+
 Every package archive in this repository is in git, except
 `plasma6-login-manager`, which fetches its archive from the `_service`.
 
 ## How OBS hears about a push
 
 OBS does not poll git. The **OBS sync** GitHub Actions workflow
-(`.github/workflows/obs-sync.yml`) runs on every push to `main`. It runs
+(`.github/workflows/obs-sync.yml`) runs on every push to `main` and `testing`. It runs
 `scripts/obs-sync.sh`, which maps the directories the push changed to
 their packages and asks OBS to sync just those:
 
