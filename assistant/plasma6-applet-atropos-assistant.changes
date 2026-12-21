@@ -1,4 +1,23 @@
 -------------------------------------------------------------------
+Mon Dec 21 22:55:00 UTC 2026 - ahjolinna <ahjolinna@yahoo.com>
+
+- atropos-assistant-server loads the model with --load-mode mmap when
+  the GPU has under 6 GiB of dedicated memory. llama.cpp's default auto
+  skips mmap on an integrated GPU and uploads the weights through
+  Vulkan. On an AMD APU that upload has to fit the VRAM carveout (512
+  MiB on a Radeon 840M; the larger Vulkan heap is GTT), so RADV lost
+  the device while loading Balanced (UD-IQ3_XXS): "Not enough memory
+  for command submission". mmap leaves the file mapped, and --fit still
+  uses the GPU for what fits. A discrete card of 6 GiB or more already
+  mmaps under auto. LOAD_MODE in server.conf overrides it.
+- The widget has two agents. Assistant is the desktop helper, and it
+  follows the computer-tools and web-search settings. Q&A answers
+  questions: it always searches the web and cites the results, and it
+  does not look at the computer or propose commands. KRunner uses the
+  same choice. An unknown agent name is treated as Assistant.
+- Release 3.
+
+-------------------------------------------------------------------
 Tue Dec 01 17:00:00 UTC 2026 - ahjolinna <ahjolinna@yahoo.com>
 
 - Give each account its own model server port, 18080 plus the UID
