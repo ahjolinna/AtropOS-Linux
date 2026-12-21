@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+
+[Unit]
+Description=Warn when a kernel has no NVIDIA driver
+After=graphical-session.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/atropos-nvidia-kernel-check
+
+[Install]
+WantedBy=graphical-session.target

@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: CachyOS (CachyOS-Settings, usr/lib/udev/rules.d/61-writeback-limits.rules)
+#
+# Cap the dirty page cache of slow internal disks: hard disks, removable
+# disks, and SD cards and eMMC (mmcblk). vm.dirty_ratio is sized for
+# fast drives: 20% of RAM lets a copy to a hard disk queue gigabytes, so
+# it "finishes" at once and sync, unmount and shutdown then stall for
+# minutes. strict_limit enforces max_bytes for this device even while
+# the global dirty limit is not reached.
+#
+# USB disks are left to 60-usb-dirty-pages-udev.rules, which gives them
+# 16 MiB and leaves alone a USB disk that holds /. Its RUN runs after
+# these assignments, and these skip ID_BUS=="usb" so that a later change
+# event does not raise a USB disk back to 256 MiB.
+ACTION=="add|change", SUBSYSTEM=="block", ENV{DEVTYPE}=="disk", ENV{ID_BUS}!="usb", \
+    ATTR{removable}=="1", ATTR{bdi/strict_limit}="1", ATTR{bdi/max_bytes}="268435456"
+ACTION=="add|change", SUBSYSTEM=="block", ENV{DEVTYPE}=="disk", ENV{ID_BUS}!="usb", \
+    KERNEL=="sd[a-z]*", ATTR{queue/rotational}=="1", \
+    ATTR{bdi/strict_limit}="1", ATTR{bdi/max_bytes}="268435456"
+ACTION=="add|change", SUBSYSTEM=="block", ENV{DEVTYPE}=="disk", ENV{ID_BUS}!="usb", \
+    KERNEL=="mmcblk[0-9]*", ATTR{bdi/strict_limit}="1", ATTR{bdi/max_bytes}="268435456"

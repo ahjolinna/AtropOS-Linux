@@ -8,7 +8,7 @@
 
 Name:           plymouth-theme-atropos
 Version:        0.1.0
-Release:        14
+Release:        15
 Summary:        AtropOS Plymouth boot splash
 License:        GPL-2.0-or-later
 Group:          System/Base
@@ -23,6 +23,7 @@ Requires:       plymouth-plugin-label
 # fc-match runs while dracut builds the initrd, not while the splash runs.
 Requires:       fontconfig
 Requires:       dracut
+%regenerate_initrd_requires
 
 %description
 AtropOS boot splash. A black screen plays the gear, then
@@ -69,5 +70,11 @@ install -D -m 0755 %{SOURCE2} \
 %dir %{_prefix}/lib/dracut/modules.d
 %dir %{_prefix}/lib/dracut/modules.d/99atropos-plymouth-label
 %{_prefix}/lib/dracut/modules.d/99atropos-plymouth-label/module-setup.sh
+
+%post
+%regenerate_initrd_post
+
+%posttrans
+%regenerate_initrd_posttrans
 
 %changelog

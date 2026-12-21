@@ -1,0 +1,4 @@
+# nvidia-drm removes the firmware display Plymouth was drawing on.
+# Ask it to show the splash on this device. The login screen is not
+# ordered after this, so the request does not add boot time.
+ACTION=="add", SUBSYSTEM=="drm", ENV{DEVTYPE}=="drm_minor", KERNEL=="card[0-9]*", DRIVERS=="nvidia", TAG+="systemd", ENV{SYSTEMD_WANTS}="atropos-nvidia-plymouth.service"

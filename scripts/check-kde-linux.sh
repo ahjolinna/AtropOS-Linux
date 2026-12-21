@@ -508,6 +508,16 @@ fi
 file_has /usr/lib/udev/rules.d/60-ioschedulers.rules 'scheduler}="bfq"' "BFQ scheduler rule"
 file_has /usr/lib/udev/rules.d/60-usb-dirty-pages-udev.rules 'atropos-usb-dirty-pages' "USB writeback cap"
 file_has /usr/lib/modprobe.d/20-audio-pm.conf 'power_save' "HDA power save"
+file_has /etc/tuned/profiles/balanced/tuned.conf 'timeout=0' "tuned balanced keeps HDA power save off"
+file_has /etc/tuned/profiles/powersave/tuned.conf 'timeout=0' "tuned powersave keeps HDA power save off"
+if [[ -r /sys/module/snd_hda_intel/parameters/power_save ]]; then
+    hda_ps=$(</sys/module/snd_hda_intel/parameters/power_save)
+    if [[ $hda_ps == 0 ]]; then
+        ok "HDA power save is off now"
+    else
+        bad "HDA power save is $hda_ps now (tuned profile: $(cat /etc/tuned/active_profile 2>/dev/null))"
+    fi
+fi
 file_has /usr/lib/modprobe.d/98-atropos-watchdog.conf 'blacklist iTCO_wdt' "watchdog module blacklist"
 file_has /etc/security/limits.d/00-atropos.conf 'memlock' "PAM memlock"
 # plasma6-branding-openSUSE owns /etc/xdg/baloofilerc. The exclude line

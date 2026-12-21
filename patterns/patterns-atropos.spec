@@ -24,7 +24,7 @@
 
 Name:           patterns-atropos
 Version:        0.4.0
-Release:        42
+Release:        48
 Summary:        Patterns for AtropOS
 License:        MIT
 Group:          Metapackages
@@ -303,6 +303,12 @@ Requires:       pcsc-ccid
 Requires:       pcsc-acsccid
 # Add Mesa-demos-egl for kinfocenter6 (kde#502129)
 Requires:       Mesa-demo-egl
+# Endgame Gear wireless mice (OP1w 4k, XM2w 4k, and their v2): the
+# battery in Plasma's widget, and the mouse's settings in System
+# Settings. Optional: a Suggests installs nothing, here or with
+# recommends off, so it is picked by hand. voled starts only when the
+# dongle or a cabled mouse is plugged in.
+Suggests:       atropos-vole
 
 # from data/COMMON-DESKTOP
 Requires:       desktop-data
@@ -405,6 +411,10 @@ Requires:       plasma6-login-manager
 Requires:       plasma6-login-manager-kcm
 # Ctrl+Alt+Shift+Esc session recovery. It returns to the previous TTY.
 Requires:       atychia
+# Break reminders: a tray widget and System Settings > Workspace > Breaks.
+# It replaces the Safe Eyes Flatpak, which atropos-performance removes
+# once from systems that have it.
+Requires:       otium
 Conflicts:      sddm-qt6
 Conflicts:      sddm-kcm6
 # Needed for proper theming support with GTK Flatpaks
@@ -434,7 +444,9 @@ Requires:       kvantum-qt5
 Requires:       kvantum-manager
 Requires:       kvantum-themes
 Requires:       plasma6-branding-openSUSE
-Requires:       distribution-logos-openSUSE-MicroOS
+# The AtropOS crown as distributor-logo (About this System). It obsoletes
+# the MicroOS flavour this pattern required before.
+Requires:       distribution-logos-AtropOS
 Requires:       (gtk4-metatheme-breeze if gtk4)
 Requires:       (gtk2-metatheme-breeze if gtk2)
 Requires:       (gtk3-metatheme-breeze if gtk3)
@@ -445,7 +457,7 @@ Requires:       systemd-presets-branding-MicroOS
 
 ### Applications
 # RPMs that need to talk to the system directly. Photos, Okular, KWrite,
-# MPC-QT, KCalc, KolourPaint, Safe Eyes, and Firefox come from Flathub
+# MPC-QT, KCalc, KolourPaint, and Firefox come from Flathub
 # through atropos-performance on first boot. Ark is an RPM so Dolphin
 # can open archives with the system service menus.
 Requires:       dolphin
@@ -485,6 +497,9 @@ Requires:       libdisplay-info-tools
 Requires:       clinfo
 Requires:       inxi
 Requires:       conky
+# lsb_release names the distribution from /etc/os-release, for conky
+# configs and scripts that call it.
+Requires:       lsb-release
 Requires:       htop
 Requires:       git
 # GitHub CLI. Slowroll ships this as gh.
@@ -496,6 +511,9 @@ Requires:       unrar
 Requires:       lrzip
 Requires:       android-udev-rules
 Requires:       android-tools
+# Samsung's download mode (Odin protocol), for phones and tablets that
+# fastboot cannot flash. Ships its own udev rule.
+Requires:       heimdall
 # Installed with ENABLED=no. No preset starts ufw.service.
 Requires:       ufw
 # The hunspell package also requires the en_US dictionary.
@@ -578,6 +596,16 @@ Requires:       nvidia-open-driver-G07-signed-kmp-longterm
 Requires:       nvidia-userspace-meta-G07
 Requires:       nvidia-video-G07
 Requires:       nvidia-compute-utils-G07
+# nvidia-gl-G07 accepts either EGL Wayland platform, and the solver picks
+# libnvidia-egl-wayland1. Its explicit sync path leaks about four
+# sync_file descriptors per notification popup. plasmashell reaches the
+# 1024 soft limit after hours, the panel freezes, and it exits 255.
+# egl-wayland2 does not leak. Its 09_ platform file loads before the 10_
+# one, so clients use it. Requiring it satisfies nvidia-gl-G07 alone, and
+# a fresh solve would then drop egl-wayland1. Keep both, as upgraded
+# systems have them.
+Requires:       libnvidia-egl-wayland21
+Requires:       libnvidia-egl-wayland1
 # Keep a supplemented solve on the open longterm module.
 Conflicts:      nvidia-open-driver-G07-signed-kmp-default
 Conflicts:      nvidia-open-driver-G07-signed-cuda-kmp-default
@@ -693,6 +721,21 @@ if [ ! -e /.kconfig ] && [ ! -e /.profile ] \
     && [ ! -e /etc/selinux/.autorelabel ]; then
     mkdir -p /etc/selinux
     : > /etc/selinux/.autorelabel
+fi
+# snapper's installation helper writes NUMBER_LIMIT="2-10" and
+# NUMBER_LIMIT_IMPORTANT="4-10". On a read-only root,
+# transactional-update marks every old root snapshot important, so up
+# to 10 of them stay. Each one has a boot menu entry per kernel, and its
+# initrds fill the 1 GB ESP. Keep 3 old roots, or 2 when the quota
+# limits are reached, next to the one in use. Only the installer's
+# values are replaced, so a config set by hand is left alone. Agama
+# writes these values after the packages are installed, so a new
+# install gets the change from the next update of this package.
+conf=/etc/snapper/configs/root
+if [ -f "$conf" ] && grep -Eq '^NUMBER_LIMIT(_IMPORTANT)?="(2|4)-10"$' "$conf"; then
+    sed -i -e 's/^NUMBER_LIMIT="2-10"$/NUMBER_LIMIT="2-3"/' \
+        -e 's/^NUMBER_LIMIT_IMPORTANT="4-10"$/NUMBER_LIMIT_IMPORTANT="2-3"/' "$conf" || :
+    [ ! -x /usr/sbin/restorecon ] || /usr/sbin/restorecon "$conf" || :
 fi
 
 %files base

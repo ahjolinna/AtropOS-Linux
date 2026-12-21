@@ -3,7 +3,9 @@
 
 [Unit]
 Description=Configure the Firefox flatpak
-# Ensures that if the path no longer exists, the service will be deactivated and then reactivated on reinstall.
+# Stopping or restarting the path unit does the same to this service. It
+# runs once per boot: the files it writes and the override stay when
+# Firefox is removed and installed again.
 PartOf=atropos-configure-firefox.path
 
 [Service]

@@ -1,4 +1,16 @@
 -------------------------------------------------------------------
+Wed Dec 09 21:22:33 UTC 2026 - ahjolinna <ahjolinna@yahoo.com>
+
+- Keep the finished boot picture up until the login screen. The gear
+  and "Experience Freedom!" play for about two seconds and are meant
+  to stay. After they finished, the screen went black until login.
+  That finished picture stays now, and boot is not held up for it.
+- Rebuild the boot image, so the splash on the next boot includes
+  this. A missing font used to make that rebuild fail and cancel a
+  kernel update. That failure is already fixed.
+- Release 15. The repository already has 0.1.0-14.1.
+
+-------------------------------------------------------------------
 Sat Nov 07 15:00:00 UTC 2026 - ahjolinna <ahjolinna@yahoo.com>
 
 - Warn instead of failing the dracut run when the label plugin, a Sans

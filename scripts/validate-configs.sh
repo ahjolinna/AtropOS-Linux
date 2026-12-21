@@ -34,7 +34,10 @@ trap 'rm -rf "$src"' EXIT
 for tarball in "$root"/aether/plasma6-theme-aether-dark-*.tar.xz \
                "$root"/wallpapers/atropos-wallpapers-*.tar.xz \
                "$root"/splash/plasma6-lookandfeel-atropos-*.tar.xz \
-               "$root"/atychia/atychia-*.tar.xz; do
+               "$root"/atychia/atychia-*.tar.xz \
+               "$root"/plymouth/plymouth-theme-atropos-*.tar.xz \
+               "$root"/vole/atropos-vole-*.tar.xz \
+               "$root"/otium/otium-*.tar.xz; do
     [[ -f $tarball ]] || continue
     pkg=$(basename "$(dirname "$tarball")")
     mkdir -p "$src/$pkg"
@@ -105,6 +108,10 @@ if ! command -v systemd-analyze >/dev/null; then
 else
     while IFS= read -r unit; do
         base=$(basename "$unit")
+        # D-Bus activation files share the suffix but are not systemd units.
+        if grep -q '^\[D-BUS Service\]' "$unit"; then
+            continue
+        fi
         report=$(systemd-analyze verify "$unit" 2>&1 || true)
         ours=$(printf '%s\n' "$report" | grep -F "$base:" || true)
         syntax=$(printf '%s\n' "$ours" | grep -E 'Failed to parse|Assignment outside|Unknown section|Invalid |Bad ' || true)
@@ -327,7 +334,7 @@ if grep -q '^Name=AetherDark$' "$src/aether/plasma6-theme-aether-dark-0.0.3a/col
 else
     bad "pattern does not require Aether Dark, Kora, and Papirus, or the color scheme id changed"
 fi
-apps='krfb krdc khelpcenter distrobox podman ark'
+apps='krfb krdc khelpcenter distrobox podman ark otium lsb-release heimdall'
 missing=
 for name in $apps; do
     if ! grep -q "^Requires:[[:space:]]*${name}$" "$root/patterns/patterns-atropos.spec"; then
@@ -335,11 +342,16 @@ for name in $apps; do
     fi
 done
 flatpak=$root/performance/flatpak-preinstall.txt
-for id in org.kde.koko io.github.mpc_qt.mpc-qt org.kde.kcalc org.kde.kolourpaint org.kde.merkuro org.kde.elisa org.kde.skanlite org.kde.kmahjongg io.github.slgobinath.SafeEyes; do
+for id in org.kde.koko io.github.mpc_qt.mpc-qt org.kde.kcalc org.kde.kolourpaint org.kde.merkuro org.kde.elisa org.kde.skanlite org.kde.kmahjongg; do
     if ! grep -qx "$id" "$flatpak"; then
         missing="$missing $id"
     fi
 done
+# otium replaces Safe Eyes: not seeded, and removed once where installed.
+if grep -qx 'io.github.slgobinath.SafeEyes' "$flatpak" \
+    || ! grep -qx 'io.github.slgobinath.SafeEyes' "$root/performance/flatpak-retired.txt"; then
+    missing="$missing safeeyes-still-seeded-or-not-retired"
+fi
 if grep -qx 'org.kde.gwenview' "$flatpak" || grep -qx 'org.kde.haruna' "$flatpak" \
     || grep -qx 'org.kde.ark' "$flatpak"; then
     missing="$missing gwenview-or-haruna-or-ark"
@@ -356,6 +368,79 @@ if grep -q 'atropos-seed-flatpaks --missing' "$root/performance/atropos-performa
     ok "Flatpak seeding waits for first boot, and an upgrade only reports missing apps"
 else
     bad "Flatpak seeding still runs during package install"
+fi
+# From multi-user.target, the skipped service still held boot for
+# NetworkManager-wait-online. The timer has the condition instead.
+seed=$root/performance/atropos-seed-flatpaks
+if grep -q '^ConditionPathExists=!/var/lib/atropos/flatpaks-seeded$' "$seed.timer" \
+    && grep -q '^WantedBy=timers.target$' "$seed.timer" \
+    && ! grep -q '^\[Install\]' "$seed.service" \
+    && grep -q '^enable atropos-seed-flatpaks.timer$' "$root/performance/80-atropos.preset" \
+    && ! grep -q '^enable atropos-seed-flatpaks.service$' "$root/performance/80-atropos.preset" \
+    && grep -q '%{_unitdir}/atropos-seed-flatpaks.timer$' "$root/performance/atropos-performance.spec" \
+    && grep -q 'disable atropos-seed-flatpaks.service' "$root/performance/atropos-performance.spec" \
+    && grep -q 'atropos_2dseed_2dflatpaks_2etimer' "$root/performance/01-flatpaks.qml"; then
+    ok "a timer starts Flatpak seeding, so a seeded system does not wait for the network at boot"
+else
+    bad "Flatpak seeding is not started by its timer, or the Welcome page does not read the timer"
+fi
+# Omarchy 4.6 desktop tuning: shader caches, sysctls, khugepaged.
+# Socket-only CUPS is left out: openSUSE's cups %posttrans disables all
+# three units on every update once cups.service is disabled.
+if grep -q '^MESA_SHADER_CACHE_MAX_SIZE=${MESA_SHADER_CACHE_MAX_SIZE:-4G}$' "$root/performance/60-atropos-shader-cache.conf" \
+    && grep -q '^__GL_SHADER_DISK_CACHE_SIZE=${__GL_SHADER_DISK_CACHE_SIZE:-4294967296}$' "$root/performance/60-atropos-shader-cache.conf" \
+    && ! grep -q '^disable cups.service$' "$root/performance/80-atropos.preset" \
+    && grep -q '^net.ipv4.tcp_notsent_lowat = 131072$' "$root/performance/11-atropos-performance.conf" \
+    && grep -q '^net.ipv4.tcp_wmem = 4096 16384 16777216$' "$root/performance/11-atropos-performance.conf" \
+    && grep -q 'khugepaged/defrag - - - - 0$' "$root/performance/atropos-thp.conf" \
+    && grep -q '%{_prefix}/lib/environment.d/60-atropos-shader-cache.conf$' "$root/performance/atropos-performance.spec" \
+    && grep -q '%{_prefix}/lib/tmpfiles.d/atropos-thp.conf$' "$root/performance/atropos-performance.spec"; then
+    ok "4 GiB shader caches, the Omarchy sysctls, and khugepaged without defrag are shipped"
+else
+    bad "shader cache, sysctl, or khugepaged setting is missing"
+fi
+# Bazzite and CachyOS: btrfs reclaim, THP shrinker, network sysctls,
+# writeback caps for slow internal disks, amdgpu for GCN 1 and 2.
+perf=$root/performance
+if grep -q '^w /sys/fs/btrfs/\*/allocation/data/dynamic_reclaim - - - - 1$' "$perf/atropos-btrfs-reclaim.conf" \
+    && grep -q '^w /sys/fs/btrfs/\*/allocation/data/periodic_reclaim - - - - 1$' "$perf/atropos-btrfs-reclaim.conf" \
+    && grep -q 'khugepaged/max_ptes_none - - - - 409$' "$perf/atropos-thp.conf" \
+    && grep -q '^net.ipv4.tcp_mtu_probing = 1$' "$perf/11-atropos-performance.conf" \
+    && grep -q '^net.core.netdev_max_backlog = 4096$' "$perf/11-atropos-performance.conf" \
+    && [[ $(grep -c 'ENV{ID_BUS}!="usb"' "$perf/61-atropos-writeback-limits.rules") -eq 3 ]] \
+    && [[ $(grep -c 'ATTR{bdi/max_bytes}="268435456"' "$perf/61-atropos-writeback-limits.rules") -eq 3 ]] \
+    && grep -q '^options amdgpu si_support=1 cik_support=1$' "$perf/30-atropos-amdgpu.conf" \
+    && grep -q '^options radeon si_support=0 cik_support=0$' "$perf/30-atropos-amdgpu.conf" \
+    && grep -q 'tmpfiles.d/atropos-btrfs-reclaim.conf$' "$perf/atropos-performance.spec" \
+    && grep -q 'rules.d/61-atropos-writeback-limits.rules$' "$perf/atropos-performance.spec" \
+    && grep -q 'modprobe.d/30-atropos-amdgpu.conf$' "$perf/atropos-performance.spec"; then
+    ok "btrfs reclaim, THP shrinker, MTU probing, slow-disk writeback caps, and amdgpu for GCN 1/2 are shipped"
+else
+    bad "one of the Bazzite or CachyOS tweaks is missing from its file or the spec"
+fi
+# openSUSE's systemd-default-settings turns off memory accounting and
+# user@ delegation. Without them systemd-oomd cannot kill in the session.
+perf=$root/performance
+if grep -q '^DefaultMemoryAccounting=yes$' "$perf/80-atropos-accounting.conf" \
+    && ! grep -q '^DefaultMemoryAccounting=' "$perf/00-atropos-system.conf" \
+    && grep -q '^Delegate=pids memory cpu$' "$perf/80-atropos-user-service.conf" \
+    && grep -q '^ManagedOOMMemoryPressure=kill$' "$perf/80-atropos-user-service.conf" \
+    && ! grep -q '^ManagedOOMMemoryPressure=' "$perf/00-atropos-user-oom.conf" \
+    && grep -q '^ManagedOOMSwap=kill$' "$perf/00-atropos-user-oom.conf" \
+    && grep -q '^ManagedOOMPreference=avoid$' "$perf/80-atropos-session-oom.conf" \
+    && grep -q 'system.conf.d/80-atropos-accounting.conf$' "$perf/atropos-performance.spec" \
+    && grep -q '_unitdir}/user@.service.d/80-atropos.conf$' "$perf/atropos-performance.spec" \
+    && grep -q 'for unit in plasma-kwin_wayland plasma-ksmserver dbus-broker; do' "$perf/atropos-performance.spec" \
+    && grep -q '_userunitdir}/dbus-broker.service.d/80-atropos-oomd.conf$' "$perf/atropos-performance.spec" \
+    && bash -n "$root/scripts/test-oomd-preference.sh" \
+    && grep -q '^(allow systemd_oomd_t self (capability (dac_override)))$' "$perf/atropos-oomd.cil" \
+    && grep -q '^(allow systemd_oomd_t cgroup_t (file (open write)))$' "$perf/atropos-oomd.cil" \
+    && grep -q '^(allow systemd_oomd_t self (cap_userns (kill)))$' "$perf/atropos-oomd.cil" \
+    && grep -q 'semodule -n -s targeted -X 200 -i %{_datadir}/selinux/packages/targeted/atropos-oomd.cil' "$perf/atropos-performance.spec" \
+    && grep -q 'semodule -n -X 200 -s targeted -r atropos-oomd' "$perf/atropos-performance.spec"; then
+    ok "memory accounting and user@ delegation are back, oomd may kill under SELinux, and it avoids KWin, ksmserver and the session bus"
+else
+    bad "memory accounting, user@ delegation, the oomd SELinux module, or the session OOM preferences are missing"
 fi
 bootloader=$root/performance/atropos-bootloader
 boot_body=$(grep -v '^[[:space:]]*#' "$bootloader" || true)
@@ -433,9 +518,60 @@ else
     bad "AtropOS-release does not ship the dupAllowVendorChange drop-in"
 fi
 
+section "branding"
+# About this System shows distributor-logo, which distribution-logos-openSUSE-icons
+# links to the installed distribution-logos flavour: AtropOS's must replace
+# the MicroOS one in a non-interactive dup, and draw the crown of
+# products/AtropOS.svg.
+crown_d() { grep -o ' d="[^"]*"' "$1" | head -1; }
+if [[ -n $(crown_d "$root/products/AtropOS.svg") ]] \
+    && [[ $(crown_d "$root/release/AtropOS-logo.svg") == "$(crown_d "$root/products/AtropOS.svg")" ]] \
+    && [[ $(crown_d "$root/release/AtropOS-logo-symbolic.svg") == "$(crown_d "$root/products/AtropOS.svg")" ]] \
+    && [[ $(crown_d "$root/release/AtropOS-logo-touch.svg") == "$(crown_d "$root/products/AtropOS.svg")" ]]; then
+    ok "the distribution logos draw the crown of products/AtropOS.svg"
+else
+    bad "release/AtropOS-logo*.svg no longer match the crown in products/AtropOS.svg"
+fi
+logos_pkg=$(sed -n '/^%package -n distribution-logos-AtropOS$/,/^%description/p' "$root/release/atropos-release.spec")
+if grep -qx 'Provides:       distribution-logos' <<< "$logos_pkg" \
+    && grep -qx 'Conflicts:      distribution-logos' <<< "$logos_pkg" \
+    && grep -qx 'Obsoletes:      distribution-logos-openSUSE-MicroOS' <<< "$logos_pkg" \
+    && grep -qx 'Requires:       distribution-logos-AtropOS' "$root/patterns/patterns-atropos.spec" \
+    && ! grep -q '^Requires:.*distribution-logos-openSUSE' "$root/patterns/patterns-atropos.spec"; then
+    ok "distribution-logos-AtropOS replaces the MicroOS flavour, and the base pattern requires it"
+else
+    bad "distribution-logos-AtropOS lost its provides or obsoletes, or the pattern still requires an openSUSE flavour"
+fi
+# filesystem owns /usr/share/pixmaps as 0555. %defattr's 0755 is a file
+# conflict, and transactional-update then discards the snapshot.
+if grep -qx '%dir %attr(0555,root,root) %{_datadir}/pixmaps' "$root/release/atropos-release.spec" \
+    && grep -qx '%dir %{_datadir}/pixmaps/distribution-logos' "$root/release/atropos-release.spec" \
+    && grep -Fqx '%{_datadir}/pixmaps/distribution-logos/*' "$root/release/atropos-release.spec" \
+    && ! grep -qx '%dir %{_datadir}/pixmaps' "$root/release/atropos-release.spec"; then
+    ok "distribution-logos-AtropOS owns /usr/share/pixmaps as mode 0555"
+else
+    bad "distribution-logos-AtropOS no longer matches filesystem's mode on /usr/share/pixmaps"
+fi
+# Every system update is staged for the next boot, so the "Apply system
+# updates" choice in Software Update stays locked at the backend's mode.
+if grep -qx 'UseOfflineUpdates\[\$i\]=false' "$root/packagekit/discoverrc"; then
+    ok "Software Update cannot switch Discover to PackageKit offline updates"
+else
+    bad "packagekit/discoverrc no longer locks UseOfflineUpdates"
+fi
+
 section "boot command line"
 cmdline_file=$root/performance/00-atropos-cmdline.conf
 cmdline_line=$(grep -E '^[^#]' "$cmdline_file" | tr '\n' ' ')
+# The old path is not a substring of the new one, but "." is a regex
+# wildcard, so match the RPM lines as fixed text.
+if grep -Fq '%{buildroot}%{_prefix}/lib/kernel/cmdline.d/00-atropos-silent.conf' "$root/performance/atropos-performance.spec" \
+    && grep -Fqx '%{_prefix}/lib/kernel/cmdline.d/00-atropos-silent.conf' "$root/performance/atropos-performance.spec" \
+    && ! grep -Fqx '%{_prefix}/kernel/cmdline.d/00-atropos-silent.conf' "$root/performance/atropos-performance.spec"; then
+    ok "silent boot options are in /usr/lib/kernel/cmdline.d, which sdbootutil reads"
+else
+    bad "silent boot options are not where sdbootutil reads them"
+fi
 for token in quiet splash=silent plymouth.ignore-serial-consoles loglevel=3 vt.global_cursor_default=0 nowatchdog systemd.show_status=auto rd.udev.log_level=1 psi=1 security=selinux selinux=1 iommu.passthrough=0 kexec_load_disabled=1; do
     case " $cmdline_line " in
         *" $token "*) ok "cmdline has $token" ;;
@@ -513,11 +649,32 @@ if grep -q 'default.target.wants/atychiad.service' "$root/atychia/atychia.spec" 
 else
     bad "atychia spec does not enable atychiad.service by unit name"
 fi
-if grep -q 'Disk passphrase' "$root/plymouth/theme/atropos.script" \
-    && grep -q 'line = "_"' "$root/plymouth/theme/atropos.script"; then
+# git has the theme as its tarball. plymouth/theme, COPYING and README.md
+# are where it is edited, and only on the computer that edits it.
+plyver=$(sed -n 's/^Version:[[:space:]]*//p' "$root/plymouth/plymouth-theme-atropos.spec")
+ply=$src/plymouth/plymouth-theme-atropos-$plyver
+if grep -q 'Disk passphrase' "$ply/atropos.script" \
+    && grep -q 'line = "_"' "$ply/atropos.script"; then
     ok "plymouth draws a passphrase when the prompt is empty"
 else
     bad "plymouth script hides an empty passphrase"
+fi
+if grep -q 'gear_key = -1;' "$ply/atropos.script" \
+    && grep -q 'text_key = -1;' "$ply/atropos.script" \
+    && grep -q 'show_gear(gear_frames - 1);' "$ply/atropos.script" \
+    && grep -q '%regenerate_initrd_post' "$root/plymouth/plymouth-theme-atropos.spec"; then
+    ok "plymouth keeps painting the finished gear and slogan, and the initrd is rebuilt"
+else
+    bad "the finished Plymouth frame is not painted again"
+fi
+if [[ ! -d $root/plymouth/theme ]]; then
+    skipped "plymouth/theme is not here, so the tarball cannot be compared with it"
+elif diff -rq -x COPYING -x README.md "$ply" "$root/plymouth/theme" >"$src/plymouth-diff.txt" 2>&1 \
+    && cmp -s "$ply/COPYING" "$root/plymouth/COPYING" \
+    && cmp -s "$ply/README.md" "$root/plymouth/README.md"; then
+    ok "the plymouth-theme-atropos tarball is plymouth/theme as it stands"
+else
+    bad "the plymouth-theme-atropos tarball is stale: $(head -n 3 "$src/plymouth-diff.txt" | tr '\n' ' ')"
 fi
 if grep -q 'Image=file:///usr/share/wallpapers/atropos-02' "$root/performance/plasmalogin.conf" \
     && grep -q '<bootloader-theme>atropos</bootloader-theme>' "$root/installer/agama-installer-atropos.kiwi" \
@@ -580,6 +737,24 @@ if grep -q 'onlyRequired' "$root/installer/config.sh" \
 else
     bad "open G07 install path is incomplete"
 fi
+if grep -q '^Requires:[[:space:]]*libnvidia-egl-wayland21$' "$root/patterns/patterns-atropos.spec" \
+    && grep -q '^Requires:[[:space:]]*libnvidia-egl-wayland1$' "$root/patterns/patterns-atropos.spec"; then
+    ok "NVIDIA installs egl-wayland2 beside egl-wayland1, so plasmashell does not leak sync_file descriptors"
+else
+    bad "patterns-atropos-nvidia does not require both libnvidia-egl-wayland21 and libnvidia-egl-wayland1"
+fi
+# The login screen must not wait on this. The theme repaints; this only
+# asks Plymouth to attach the new NVIDIA display.
+if grep -q 'ENV{SYSTEMD_WANTS}="atropos-nvidia-plymouth.service"' "$root/nvidia/99-atropos-nvidia-plymouth.rules" \
+    && grep -q 'DRIVERS=="nvidia"' "$root/nvidia/99-atropos-nvidia-plymouth.rules" \
+    && grep -qx 'ExecStart=-/usr/bin/plymouth show-splash' "$root/nvidia/atropos-nvidia-plymouth.service" \
+    && ! grep -q 'Before=plymouth-quit' "$root/nvidia/atropos-nvidia-plymouth.service" \
+    && ! grep -q 'Before=plasmalogin' "$root/nvidia/atropos-nvidia-plymouth.service" \
+    && grep -q '99-atropos-nvidia-plymouth.rules' "$root/nvidia/atropos-nvidia.spec"; then
+    ok "NVIDIA asks Plymouth to redraw without delaying the login screen"
+else
+    bad "NVIDIA Plymouth redraw delays the login screen or is missing"
+fi
 if grep -q '^enable tuned.service$' "$root/performance/80-atropos.preset" \
     && grep -q 'multi-user.target.wants/tuned.service' "$root/performance/atropos-performance.spec" \
     && grep -q 'graphical.target.wants/tuned-ppd.service' "$root/performance/atropos-performance.spec" \
@@ -590,6 +765,24 @@ if grep -q '^enable tuned.service$' "$root/performance/80-atropos.preset" \
     ok "tuned.service and tuned-ppd.service are both enabled"
 else
     bad "tuned.service is not enabled with tuned-ppd"
+fi
+# HDA power saving stays off in every power profile: same-name overrides
+# of the stock profiles that include them and set only [audio] timeout=0.
+tuned_audio=
+for prof in balanced powersave; do
+    f=$root/performance/atropos-tuned-$prof.conf
+    if ! grep -qx "include=$prof" "$f" 2>/dev/null \
+        || ! grep -qx 'timeout=0' "$f" \
+        || ! grep -q "^install -D -m 0644 %{SOURCE[0-9]*} %{buildroot}%{_sysconfdir}/tuned/profiles/$prof/tuned.conf$" "$root/performance/atropos-performance.spec" \
+        || ! grep -q "^%config(noreplace) %{_sysconfdir}/tuned/profiles/$prof/tuned.conf$" "$root/performance/atropos-performance.spec"; then
+        tuned_audio="$tuned_audio $prof"
+    fi
+done
+if [[ -z $tuned_audio ]] && grep -qx 'options snd_hda_intel power_save=0' "$root/performance/20-audio-pm.conf" \
+    && [[ ! -e $root/performance/20-audio-pm.rules ]]; then
+    ok "HDA power saving is off, and tuned's balanced and powersave keep it off"
+else
+    bad "HDA power saving: tuned override missing or wrong for:${tuned_audio:- none}, or 20-audio-pm changed"
 fi
 if grep -q 'LayoutName coverswitch' "$root/performance/atropos-cover-switch" \
     && grep -q 'Applications are still installing' "$root/performance/01-flatpaks.qml" \
@@ -658,12 +851,63 @@ if grep -q '%{_sysconfdir}/sysctl.d/11-atropos-performance.conf' "$perf/atropos-
 else
     bad "one of the 2026-11-07 review fixes is missing (sysctl, ssh-agent, Firefox, overlay, Flatpak retry, powertop, atychia, plymouth, installer)"
 fi
-if grep -q '^UseOfflineUpdates=false$' "$root/packagekit/discoverrc" \
+# Without discard in crypttab, dm-crypt drops TRIM and fstrim.timer never
+# reaches an encrypted SSD. The post script edits only the target given.
+post_tmp=$(mktemp -d)
+mkdir -p "$post_tmp/etc"
+printf '%s\n' 'cr_root UUID=0 none x-initrd.attach' > "$post_tmp/etc/crypttab"
+ATROPOS_TARGET=$post_tmp bash "$root/installer/atropos-agama-post" >/dev/null 2>&1
+if grep -qx 'cr_root UUID=0 none x-initrd.attach,discard' "$post_tmp/etc/crypttab"; then
+    ok "the installer adds discard to /etc/crypttab, so TRIM reaches an encrypted SSD"
+else
+    bad "atropos-agama-post does not add discard to /etc/crypttab"
+fi
+rm -rf "$post_tmp"
+# noatime: every btrfs line, explicit atime choices and other lines kept,
+# for new installs (the post script runs the target's copy) and once on
+# upgrade (the trigger).
+atime_tmp=$(mktemp -d)
+mkdir -p "$atime_tmp/etc" "$atime_tmp/usr/libexec"
+cp "$root/performance/atropos-fstab-noatime" "$atime_tmp/usr/libexec/"
+chmod +x "$atime_tmp/usr/libexec/atropos-fstab-noatime"
+printf '%s\n' '/dev/mapper/cr_root / btrfs ro=vfs,compress=zstd:-4,lazytime 0 0' \
+    '/dev/mapper/cr_root  /home  btrfs  subvol=/@/home  0  0' \
+    'UUID=1 /keep btrfs relatime 0 0' '/etc /etc none bind,x-initrd.mount 0 0' > "$atime_tmp/etc/fstab"
+ATROPOS_TARGET=$atime_tmp bash "$root/installer/atropos-agama-post" >/dev/null 2>&1
+if [[ "$(cat "$atime_tmp/etc/fstab")" == "$(printf '%s\n' '/dev/mapper/cr_root / btrfs ro=vfs,compress=zstd:-4,lazytime,noatime 0 0' \
+        '/dev/mapper/cr_root  /home  btrfs  subvol=/@/home,noatime  0  0' \
+        'UUID=1 /keep btrfs relatime 0 0' '/etc /etc none bind,x-initrd.mount 0 0')" ]] \
+    && grep -q '^%triggerpostun -- atropos-performance < 0.4.0-24$' "$root/performance/atropos-performance.spec" \
+    && grep -q '%{_libexecdir}/atropos-fstab-noatime$' "$root/performance/atropos-performance.spec"; then
+    ok "btrfs mounts get noatime on install and once on upgrade"
+else
+    bad "atropos-fstab-noatime, its upgrade trigger, or the installer step is wrong"
+fi
+rm -rf "$atime_tmp"
+if grep -q '^UseOfflineUpdates\[\$i\]=false$' "$root/packagekit/discoverrc" \
     && grep -q '^Sources=flathub$' "$root/packagekit/discoverrc" \
     && grep -q '^currentApplicationBackend=flatpak-backend$' "$root/packagekit/discoverrc"; then
     ok "Discover home page uses Flathub"
 else
     bad "Discover is not set to Flathub"
+fi
+pks=$root/packagekit/PackageKit-backend-atropos.spec
+# discover6-backend-packagekit requires appstream-provider. Its only other
+# provider, libzypp-plugin-appdata, writes the distro catalog on refresh.
+if grep -q '^Provides:[[:space:]]*appstream-provider$' "$pks" \
+    && grep -q '^Obsoletes:[[:space:]]*libzypp-plugin-appdata$' "$pks" \
+    && grep -q '^R /var/cache/swcatalog/xml$' "$root/packagekit/atropos-swcatalog.conf" \
+    && grep -q '%{_tmpfilesdir}/atropos-swcatalog.conf' "$pks"; then
+    ok "Discover search has no distro AppStream catalog"
+else
+    bad "libzypp-plugin-appdata is not replaced, or the catalog is not cleared at boot"
+fi
+# Discover moves the System updates row only on ItemProgress.
+if grep -q 'pk_backend_job_set_item_progress (job, run->item_id' "$pk" \
+    && grep -q 'run_command (job, argv, &dup, 0, package_id)' "$pk"; then
+    ok "the System updates row shows update progress"
+else
+    bad "the update sends no progress for the System updates row"
 fi
 if grep -q '/usr/libexec/atychia-as-root' "$src/atychia/atychia-0.19/src/atychiad/main.cpp" \
     && ! grep -q 'u"pkexec"' "$src/atychia/atychia-0.19/src/atychiad/main.cpp" \
@@ -717,6 +961,215 @@ if [[ -f $root/patterns/bash.bashrc.local ]] \
     ok "mcfly hook and shell helpers parse"
 else
     bad "mcfly hook or a shell helper failed to parse"
+fi
+# OBS learns of a push only through scripts/obs-sync.sh, run by the OBS sync
+# workflow. A packaging directory without a row there never reaches OBS.
+sync_rows=$("$root/scripts/obs-sync.sh" --list 2>/dev/null | awk '{ print $1 }')
+sync_missing=
+for spec in "$root"/*/*.spec "$root"/*/*.kiwi; do
+    [[ -e $spec ]] || continue
+    dir=$(basename "$(dirname "$spec")")
+    grep -qx -- "$dir" <<< "$sync_rows" || sync_missing="$sync_missing $dir"
+done
+if [[ -z $sync_missing ]] \
+    && grep -q '^        run: bash scripts/obs-sync.sh$' "$root/.github/workflows/obs-sync.yml" \
+    && grep -q 'OBS_TOKEN: ${{ secrets.OBS_TOKEN }}' "$root/.github/workflows/obs-sync.yml" \
+    && grep -q 'fetch-depth: 0' "$root/.github/workflows/obs-sync.yml" \
+    && bash -n "$root/scripts/obs-sync.sh"; then
+    ok "every packaging directory has a row in scripts/obs-sync.sh, and the workflow runs it"
+else
+    bad "OBS sync: no row in scripts/obs-sync.sh for:${sync_missing:- (rows fine)}, or the workflow does not run it"
+fi
+# 2026-12-01 review: root writes into the user's home, repairs written via
+# /tmp, the Firefox trigger, the USB root-disk check, network accounts in
+# the shell migration, and getpwuid in a PackageKit job thread.
+if grep -q "runuser -u \"\$user\" -- /bin/sh -c 'umask 077; set -C; cat > \"\$1\"'" "$root/check/atropos-collect-logs" \
+    && ! grep -q 'chown "$user": "$home' "$root/check/atropos-collect-logs" \
+    && ! grep -q 'mktemp /tmp/atropos-check' "$root/check/atropos-check" \
+    && [[ $(grep -c 'commit_tmp "$tmp" "$file"' "$root/check/atropos-check") -eq 3 ]] \
+    && grep -q '^PathExists=/var/lib/flatpak/app/org.mozilla.firefox/current$' "$root/performance/atropos-configure-firefox.path" \
+    && grep -q 'lsblk -nsro NAME "$root"' "$root/performance/atropos-usb-dirty-pages" \
+    && ! grep -q 'df --output=source' "$root/performance/atropos-usb-dirty-pages" \
+    && grep -q '^done < /etc/passwd$' "$root/patterns/atropos-default-shell" \
+    && ! grep -q 'getent passwd' "$root/patterns/atropos-default-shell" \
+    && ! grep -q 'getpwuid (' "$root/packagekit/pk-backend-atropos.c" \
+    && grep -q 'getpwuid_r (uid, &pwd' "$root/packagekit/pk-backend-atropos.c"; then
+    ok "collect-logs writes as the user, check repairs keep mode and label, Firefox waits for the deploy, the USB root disk is found, local accounts only, getpwuid_r"
+else
+    bad "one of the 2026-12-01 review fixes is missing (collect-logs, atropos-check writers, Firefox path, USB root disk, default shell, getpwuid_r)"
+fi
+# performance/atropos-oomd.cil adds what selinux-policy-targeted lacks for
+# systemd-oomd to kill (bsc#1274560). Once a newer policy mentions the bug,
+# test without the module and drop it if the kills still work. A mention
+# can be a partial fix: 20261030 brought cap_userns kill but not the other
+# two rules. Then set oomd_policy_tested to the version that still needs
+# the module. Test: sudo semodule -X 200 -r atropos-oomd, reboot,
+# scripts/test-oomd-preference.sh, and sudo semodule -X 200 -i
+# performance/atropos-oomd.cil to put it back.
+oomd_policy_tested=20261019
+if [[ ! -e $root/performance/atropos-oomd.cil ]]; then
+    ok "atropos-oomd.cil is gone (bsc#1274560 is fixed)"
+elif ! oomd_policy=$(rpm -q --qf '%{VERSION}' selinux-policy-targeted 2>/dev/null); then
+    skipped "selinux-policy-targeted is not installed, so bsc#1274560 cannot be checked"
+elif [[ $oomd_policy =~ ^[0-9]+$ ]] && ((oomd_policy > oomd_policy_tested)) \
+    && rpm -q --changelog selinux-policy-targeted 2>/dev/null | grep -q '1274560'; then
+    bad "selinux-policy-targeted $oomd_policy mentions bsc#1274560: test without atropos-oomd.cil, then drop it or set oomd_policy_tested=$oomd_policy"
+else
+    ok "selinux-policy-targeted $oomd_policy does not mention bsc#1274560 after $oomd_policy_tested, so atropos-oomd.cil stays"
+fi
+
+section "Endgame Gear mouse"
+vole=$root/vole
+# git has the tarball, which is what OBS builds; vole/src is where it is
+# edited, and only on the computer that edits it.
+vver=$(sed -n 's/^Version:[[:space:]]*//p' "$vole/atropos-vole.spec")
+vsrc=$src/vole/atropos-vole-$vver
+if [[ -d $vsrc ]]; then
+    ok "atropos-vole-$vver.tar.xz matches the spec version"
+else
+    bad "vole has no atropos-vole-$vver.tar.xz to match its spec"
+fi
+# voled's battery device declares a mouse so hid-input keeps the battery;
+# udev hides that node from libinput by the phys string voled gives it.
+phys=$(sed -n 's/.*kPhys = "\([^"]*\)".*/\1/p' "$vsrc/daemon/uhidbattery.h")
+if [[ -n $phys ]] \
+    && grep -q "ATTRS{phys}==\"$phys\", ENV{LIBINPUT_IGNORE_DEVICE}=\"1\"" "$vsrc/data/70-atropos-vole.rules" \
+    && grep -q 'ENV{SYSTEMD_WANTS}+="atropos-vole.service"' "$vsrc/data/70-atropos-vole.rules"; then
+    ok "udev starts voled and keeps its battery device out of libinput ($phys)"
+else
+    bad "70-atropos-vole.rules does not match voled's phys string or does not start atropos-vole.service"
+fi
+# An interrupted firmware update re-enumerates as a different product ID.
+# Those IDs have to start voled, and the page has to be able to finish the
+# update, without the bootloader being treated as a mouse to configure.
+if grep -q 'idProduct}=="1971|1983|1967|1981"' "$vsrc/data/70-atropos-vole.rules" \
+    && grep -q 'isBootloaderUsbId' "$vsrc/common/supported.h" \
+    && grep -q 'FlashFirmware' "$vsrc/daemon/service.h" \
+    && grep -q 'chooseUpdater' "$vsrc/kcm/volekcm.h" \
+    && grep -q 'upstream/fw/flasher.cpp' "$vsrc/CMakeLists.txt"; then
+    ok "a mouse left in its firmware bootloader can be updated from System Settings"
+else
+    bad "firmware update is missing the bootloader device, the settings action, or the flasher"
+fi
+if grep -q '^BusName=org.atropos.Vole$' "$vsrc/data/atropos-vole.service.in" \
+    && grep -q '^ExecStart=@VOLE_LIBEXECDIR@/atropos-vole/voled$' "$vsrc/data/atropos-vole.service.in" \
+    && grep -q '^Name=org.atropos.Vole$' "$vsrc/data/org.atropos.Vole.service" \
+    && grep -q '^SystemdService=atropos-vole.service$' "$vsrc/data/org.atropos.Vole.service" \
+    && grep -q '<allow own="org.atropos.Vole"/>' "$vsrc/data/org.atropos.Vole.conf" \
+    && grep -q 'kConfigureAction\[\] = "org.atropos.vole.configure"' "$vsrc/daemon/polkit.h" \
+    && grep -q '<action id="org.atropos.vole.configure">' "$vsrc/data/org.atropos.vole.policy" \
+    && grep -q '<allow_active>yes</allow_active>' "$vsrc/data/org.atropos.vole.policy"; then
+    ok "voled's unit, D-Bus name and polkit action agree"
+else
+    bad "voled's unit, D-Bus activation, bus policy or polkit action disagree"
+fi
+if python3 -c '
+import json, sys
+d = json.load(open(sys.argv[1]))
+assert d["X-KDE-System-Settings-Parent-Category"] == "input-devices"
+assert d["X-KDE-System-Settings-Uses-ModuleData"] is True
+' "$vsrc/kcm/kcm_vole.json" 2>/dev/null; then
+    ok "kcm_vole is under Input Devices and hides without the hardware"
+else
+    bad "kcm_vole.json lost its category or its module data"
+fi
+if [[ ! -d $vole/src ]]; then
+    skipped "vole/src is not here, so the tarball cannot be compared with it"
+elif diff -r "$vsrc" "$vole/src" >"$src/vole-diff.txt" 2>&1; then
+    ok "the atropos-vole tarball is vole/src as it stands"
+else
+    bad "the atropos-vole tarball is stale: $(head -n 3 "$src/vole-diff.txt" | tr '\n' ' ')"
+fi
+
+section "Break reminders"
+otium=$root/otium
+# As for vole: git has the tarball, otium/src is where it is edited.
+over=$(sed -n 's/^Version:[[:space:]]*//p' "$otium/otium.spec")
+osrc=$src/otium/otium-$over
+if [[ -d $osrc ]]; then
+    ok "otium-$over.tar.xz matches the spec version"
+else
+    bad "otium has no otium-$over.tar.xz to match its spec"
+fi
+# One bus name and path everywhere: the unit, D-Bus activation, otiumd, the
+# widget's activation service, and the spec's link that starts it.
+if grep -q '^BusName=org.atropos.Otium$' "$osrc/data/otium.service.in" \
+    && grep -q '^ExecStart=@OTIUM_LIBEXECDIR@/otiumd$' "$osrc/data/otium.service.in" \
+    && grep -q '^ConditionEnvironment=WAYLAND_DISPLAY$' "$osrc/data/otium.service.in" \
+    && grep -q '^Name=org.atropos.Otium$' "$osrc/data/org.atropos.Otium.service.in" \
+    && grep -q '^SystemdService=otium.service$' "$osrc/data/org.atropos.Otium.service.in" \
+    && grep -q 'ServiceName = QStringLiteral("org.atropos.Otium")' "$osrc/daemon/service.cpp" \
+    && grep -q 'ObjectPath = QStringLiteral("/Otium")' "$osrc/daemon/service.cpp" \
+    && grep -q '"X-Plasma-DBusActivationService": "org.atropos.Otium"' "$osrc/plasmoid/package/metadata.json" \
+    && grep -q '^ln -s ../otium.service %{buildroot}%{_userunitdir}/graphical-session.target.wants/otium.service$' "$otium/otium.spec"; then
+    ok "otium's unit, D-Bus activation, daemon and widget use one bus name"
+else
+    bad "otium's unit, D-Bus activation file, otiumd, widget metadata or wants link disagree"
+fi
+# Ordered after the target that wants it, so the target does not order
+# itself after otiumd: the pattern in systemd.special(7). Ordering after a
+# target that only wants the unit indirectly (plasma-workspace.target) is
+# the kde-baloo cycle.
+if grep -q '^PartOf=graphical-session.target$' "$osrc/data/otium.service.in" \
+    && grep -q '^After=graphical-session.target$' "$osrc/data/otium.service.in" \
+    && grep -q '^WantedBy=graphical-session.target$' "$osrc/data/otium.service.in" \
+    && ! grep -q '^[^#].*plasma-workspace.target' "$osrc/data/otium.service.in"; then
+    ok "otium.service is part of, ordered after and wanted by graphical-session.target"
+else
+    bad "otium.service lost the graphical-session.target pattern (see systemd.special(7))"
+fi
+# Every method the widget, the settings page and the KWin script call is a
+# scriptable slot of otiumd, and the script is installed where otiumd looks.
+otium_missing=
+for member in $(grep -o 'call("[A-Za-z]*"' "$osrc/plasmoid/package/contents/ui/OtiumService.qml" | cut -d'"' -f2 | sort -u) \
+              Reload SetActiveWindow; do
+    grep -q "Q_SCRIPTABLE .* $member(" "$osrc/daemon/service.h" || otium_missing="$otium_missing $member"
+done
+# Plasma's D-Bus encoder treats the signature as one value. The argument
+# list is a struct. "b" sends TakeBreak with no arguments, otiumd answers
+# UnknownMethod, and the widget used to call that "not a Wayland session".
+if grep -q 'call("TakeBreak", \[longBreak\], "(b)", refresh)' "$osrc/plasmoid/package/contents/ui/OtiumService.qml" \
+    && grep -q 'call("Pause", \[minutes\], "(i)", refresh)' "$osrc/plasmoid/package/contents/ui/OtiumService.qml" \
+    && ! grep -q 'UnknownMethod' "$osrc/plasmoid/package/contents/ui/OtiumService.qml"; then
+    ok "the tray widget calls TakeBreak and Pause with a struct signature"
+else
+    bad "the tray widget's TakeBreak or Pause signature is not a struct, or UnknownMethod still means offline"
+fi
+if [[ -z $otium_missing ]] \
+    && grep -q 'QStringLiteral("Reload")' "$osrc/kcm/otiumkcm.cpp" \
+    && grep -q '"org.atropos.Otium", "/Otium", "org.atropos.Otium", "SetActiveWindow"' "$osrc/data/kwin-activewindow.js" \
+    && grep -q 'QStringLiteral("otium/kwin-activewindow.js")' "$osrc/daemon/kwinscript.cpp" \
+    && grep -q 'install(FILES data/kwin-activewindow.js DESTINATION ${KDE_INSTALL_DATADIR}/otium)' "$osrc/CMakeLists.txt"; then
+    ok "otiumd exports every method its widget, settings page and KWin script call"
+else
+    bad "otium: D-Bus methods called but not exported:${otium_missing:- none}, or the KWin script path changed"
+fi
+# The otium command calls the same methods, and the spec ships it.
+otium_missing=
+for member in $(grep -o 'call(QStringLiteral("[A-Za-z]*")' "$osrc/tools/otium.cpp" | cut -d'"' -f2 | sort -u); do
+    grep -q "Q_SCRIPTABLE .* $member(" "$osrc/daemon/service.h" || otium_missing="$otium_missing $member"
+done
+if [[ -z $otium_missing ]] && grep -q '^%{_bindir}/otium$' "$otium/otium.spec"; then
+    ok "the otium command calls only methods otiumd exports, and the spec ships it"
+else
+    bad "otium command: methods not exported:${otium_missing:- none}, or %{_bindir}/otium is not in the spec"
+fi
+if python3 -c '
+import json, sys
+d = json.load(open(sys.argv[1]))
+assert d["X-KDE-System-Settings-Parent-Category"] == "workspace"
+' "$osrc/kcm/kcm_otium.json" 2>/dev/null \
+    && grep -q 'QStringLiteral("workspace")' "$osrc/tests/kcmtest.cpp"; then
+    ok "kcm_otium is under Workspace"
+else
+    bad "kcm_otium.json and kcmtest disagree on the category, or it is not Workspace"
+fi
+if [[ ! -d $otium/src ]]; then
+    skipped "otium/src is not here, so the tarball cannot be compared with it"
+elif diff -r "$osrc" "$otium/src" >"$src/otium-diff.txt" 2>&1; then
+    ok "the otium tarball is otium/src as it stands"
+else
+    bad "the otium tarball is stale: $(head -n 3 "$src/otium-diff.txt" | tr '\n' ' ')"
 fi
 
 section "PackageKit parser"

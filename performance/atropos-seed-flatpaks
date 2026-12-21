@@ -2,32 +2,92 @@
 # Install the KDE Linux application set from Flathub once.
 # The marker is written only after every listed application is installed,
 # so the next boot retries a partial download.
+# Applications AtropOS has replaced (flatpak-retired.txt) are removed once.
+# A marker per application keeps one the user installs again.
 # --missing only reports. The package upgrade uses it to clear the marker
-# when the list has grown. It does not install anything.
+# when the list has grown or a replaced application is still installed.
+# It installs and removes nothing, and marks a replaced application that
+# is not installed as done (see mark_absent).
 set -eu
 
 marker=/var/lib/atropos/flatpaks-seeded
 list=/usr/share/atropos/flatpak-preinstall.txt
+retired_list=/usr/share/atropos/flatpak-retired.txt
+retired_dir=/var/lib/atropos/flatpaks-retired
 check_only=0
 if [[ ${1-} == --missing ]]; then
     check_only=1
 fi
 
+installed() {
+    flatpak info --system "$1" >/dev/null 2>&1
+}
+
 mapfile -t apps < <(grep -vE '^[[:space:]]*(#|$)' "$list")
 missing=()
 for id in "${apps[@]}"; do
-    if ! flatpak info --system "$id" >/dev/null 2>&1; then
+    if ! installed "$id"; then
         missing+=("$id")
     fi
 done
+
+retired=()
+if [[ -f $retired_list ]]; then
+    mapfile -t retired < <(grep -vE '^[[:space:]]*(#|$)' "$retired_list")
+fi
+to_remove=()
+absent=()
+for id in "${retired[@]}"; do
+    if [[ -e $retired_dir/$id ]]; then
+        continue
+    fi
+    if installed "$id"; then
+        to_remove+=("$id")
+    else
+        absent+=("$id")
+    fi
+done
+
+# A replaced application that is not here has nothing to remove. Marked
+# done, so one the user installs later stays. Only once flatpak info has
+# shown it sees this installation: every listed application is there.
+mark_absent() {
+    local id
+    for id in "${absent[@]}"; do
+        install -d -m 0755 "$retired_dir"
+        touch "$retired_dir/$id"
+    done
+}
+
 if ((check_only)); then
-    if ((${#missing[@]} > 0)); then
+    if ((${#missing[@]} == 0)); then
+        mark_absent
+    fi
+    if ((${#missing[@]} > 0 || ${#to_remove[@]} > 0)); then
         exit 1
     fi
     exit 0
 fi
 if [[ -f $marker ]]; then
     exit 0
+fi
+
+# Before the download: removing needs no network. A failed removal does
+# not hold up the seeding; the next package upgrade tries again.
+removed=0
+for id in "${to_remove[@]}"; do
+    if flatpak uninstall -y --noninteractive --system "$id"; then
+        install -d -m 0755 "$retired_dir"
+        touch "$retired_dir/$id"
+        removed=1
+    else
+        echo "atropos-seed-flatpaks: could not remove $id" >&2
+    fi
+done
+if ((removed)); then
+    # Runtimes only the removed applications used. Runtimes installed on
+    # their own are pinned, and --unused keeps them.
+    flatpak uninstall -y --noninteractive --system --unused || :
 fi
 
 if ! flatpak remotes --system --columns=name | grep -qx flathub; then
@@ -39,8 +99,9 @@ if ((${#missing[@]} > 0)); then
     flatpak install -y --noninteractive --system flathub "${missing[@]}"
 fi
 for id in "${apps[@]}"; do
-    flatpak info --system "$id" >/dev/null 2>&1
+    installed "$id"
 done
+mark_absent
 
 install -d -m 0755 /var/lib/atropos
 touch "$marker"

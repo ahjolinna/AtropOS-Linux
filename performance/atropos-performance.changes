@@ -1,4 +1,187 @@
 -------------------------------------------------------------------
+Sat Dec 12 21:00:00 UTC 2026 - ahjolinna <ahjolinna@yahoo.com>
+
+- Keep HDA power saving off in every power profile. tuned's stock
+  balanced profile, which tuned-ppd uses for Balanced on mains and,
+  through balanced-battery, on battery, and its powersave profile
+  (Power Saver) set [audio] timeout=10, which undid the power_save=0 in
+  20-audio-pm.conf whenever tuned applied them. Only Performance kept
+  it off. /etc/tuned/profiles/balanced and /etc/tuned/profiles/powersave
+  now include the stock profile of the same name and set only
+  timeout=0; tuned reads /etc/tuned/profiles first and skips the file
+  already read on include, so everything else stays stock.
+- Release 31. The repository already has 0.4.0-30.1.
+
+-------------------------------------------------------------------
+Sat Dec 12 20:25:00 UTC 2026 - ahjolinna <ahjolinna@yahoo.com>
+
+- Stop installing Safe Eyes from Flathub. otium, which patterns-atropos
+  now requires, does its job as an RPM. flatpak-retired.txt lists
+  applications AtropOS has replaced, and atropos-seed-flatpaks removes
+  each once, with the runtimes only it used, then leaves a marker in
+  /var/lib/atropos/flatpaks-retired, so an application the user installs
+  again stays. On an upgrade, --missing also reports a replaced
+  application that is still installed, and the next boot removes it.
+- Remove 20-audio-pm.rules, as KDE Linux did (d12c44f8). It turned HDA
+  power saving back on when running on battery, which brought back the
+  crackling the modprobe option is there to prevent. 20-audio-pm.conf
+  stays. tuned's balanced and powersave profiles still set their own
+  10 second timeout; its comment now says so.
+- Release 30. The repository already has 0.4.0-29.1.
+
+-------------------------------------------------------------------
+Wed Dec 09 21:40:25 UTC 2026 - ahjolinna <ahjolinna@yahoo.com>
+
+- Put the silent boot options where the updated boot menu looks.
+  sdbootutil 1+git20261111 reads /usr/lib/kernel/cmdline.d. The splash
+  options were still in /usr/kernel/cmdline.d, so the new boot entry
+  had no splash and Plymouth did not start.
+
+- Release 29. The repository already has 0.4.0-28.1.
+
+-------------------------------------------------------------------
+Tue Dec 01 17:00:00 UTC 2026 - ahjolinna <ahjolinna@yahoo.com>
+
+- Trigger the Firefox setup on /var/lib/flatpak/app/org.mozilla.firefox/
+  current, the link flatpak makes once a deploy is complete, instead of
+  the application directory, which can appear while the files are still
+  being checked out. The service would then fail on flatpak info, be
+  triggered again until its start limit, and leave Firefox unconfigured
+  until the next boot. The service's PartOf= comment now says what it
+  does.
+- atropos-usb-dirty-pages leaves alone the USB disk that holds /, found
+  with lsblk -s through LUKS or LVM. It matched df's source, which is
+  /dev/mapper/cr_root on an encrypted install, so a USB disk with an
+  encrypted AtropOS got the 16 MiB cap.
+- Release 28. The repository already has 0.4.0-27.1.
+
+-------------------------------------------------------------------
+Tue Dec 01 16:00:00 UTC 2026 - ahjolinna <ahjolinna@yahoo.com>
+
+- Allow cap_userns kill in atropos-oomd.cil. Before a kill,
+  systemd-oomd sends signal 0 to each process of the candidate, and a
+  process in its own user namespace, as every Flatpak application is,
+  needs CAP_KILL in that namespace. Without it oomd skipped the
+  candidate and could not kill Flatpak applications. Fedora's
+  selinux-policy has it from commit 33ba126, which openSUSE takes in
+  20261030; the other two rules are still missing there
+  (bsc#1274560).
+- Release 27. The repository already has 0.4.0-21.1.
+
+-------------------------------------------------------------------
+Tue Dec 01 15:00:00 UTC 2026 - ahjolinna <ahjolinna@yahoo.com>
+
+- Turn memory accounting back on for every unit.
+  systemd-default-settings sets DefaultMemoryAccounting=no in
+  system.conf.d/20-defaults-SUSE.conf, and the
+  DefaultMemoryAccounting=yes of 00-atropos.conf sorted before it and
+  lost. It moves to 80-atropos-accounting.conf.
+- Delegate the pids, memory and cpu controllers to user@.service again,
+  as upstream systemd does. systemd-default-settings resets Delegate=,
+  so the user manager had only pids: KDE's MemoryHigh, CPUWeight and
+  IOWeight on baloo and other background units did nothing, and app
+  cgroups had no memory.current. systemd-oomd skips a candidate without
+  it, so the user.slice rules could see pressure in the session but
+  not kill anything in it.
+- Watch memory pressure on user@.service at 40% instead of on
+  user.slice, which keeps the swap rule. systemd-oomd honors a user
+  unit's ManagedOOMPreference= only when the watched cgroup has the same
+  owner, and user.slice belongs to root.
+- Give KWin, ksmserver and the session bus ManagedOOMPreference=avoid.
+  None of them restarts, and losing one ends the session. The
+  preference is on these leaf units, not on session.slice: systemd-oomd
+  only kills leaf cgroups and a slice's preference does not carry down.
+- Ship atropos-oomd.cil, an SELinux module that lets systemd-oomd
+  kill. selinux-policy-targeted gives systemd_oomd_t neither
+  capability dac_override nor write access to cgroup files, and
+  dontaudit rules hide both denials: oomd logged "Marked ... for
+  killing" and killed nothing, in the session or in system.slice. It
+  runs as the systemd-oom user and writes cgroup.kill and an xattr on
+  cgroups that root or the logged-in user owns. The posttrans
+  scriptlet installs the module the way selinux-policy's install macro
+  does, without new dependencies, and postun removes it on erase.
+  Drop it once selinux-policy-targeted is fixed (bsc#1274560).
+- The changes apply from the next boot and login.
+- Release 26. The repository already has 0.4.0-21.1.
+
+-------------------------------------------------------------------
+Tue Dec 01 14:00:00 UTC 2026 - ahjolinna <ahjolinna@yahoo.com>
+
+- From Bazzite: turn on btrfs dynamic_reclaim and periodic_reclaim for
+  data at boot. Partly empty block groups left by snapshots are
+  relocated when unallocated space runs low, so a write no longer fails
+  with "No space left" while df shows free space.
+- From CachyOS: set khugepaged max_ptes_none to 409. Transparent huge
+  pages are "always" on the openSUSE kernel; huge pages more than 80%
+  empty are no longer built, and the 6.12 THP shrinker splits them.
+- Add net.ipv4.tcp_mtu_probing 1 from Bazzite, so connections over
+  links that drop large packets without telling stop hanging, and
+  net.core.netdev_max_backlog 4096 from CachyOS for bursts on fast
+  links.
+- From CachyOS: cap the dirty page cache of internal hard disks,
+  removable disks, SD cards and eMMC at 256 MiB, so a copy to a slow
+  disk does not queue gigabytes and stall sync, unmount and shutdown.
+  USB disks keep their 16 MiB from 60-usb-dirty-pages-udev.rules; the
+  new rules skip them, so a change event does not raise them again.
+- From CachyOS: drive GCN 1 and GCN 2 AMD GPUs (HD 7000, R7/R9 200)
+  with amdgpu instead of radeon, so they get Vulkan through RADV and
+  run Proton and DXVK. kernel-longterm builds amdgpu with SI and CIK
+  support. The initrd picks it up when it is next built.
+- Release 25. The repository already has 0.4.0-21.1.
+
+-------------------------------------------------------------------
+Tue Dec 01 13:00:00 UTC 2026 - ahjolinna <ahjolinna@yahoo.com>
+
+- Mount btrfs with noatime, from Omarchy 4.6. With the relatime
+  default, the first read of a changed file and a read a day later
+  write its access time, and on btrfs that copies a metadata block that
+  a snapshot may still share. noatime is a per-mount flag, so
+  atropos-fstab-noatime adds it to every btrfs line in /etc/fstab. A
+  line that already names an access-time option, a bind mount and
+  other file systems are left alone, and each line keeps its spacing.
+- Run it once, on the upgrade from an older release, through a
+  trigger, so a noatime someone removes stays removed. It takes effect
+  from the next boot. atropos-agama-post runs it for new installs.
+- Release 24. The repository already has 0.4.0-21.1.
+
+-------------------------------------------------------------------
+Tue Dec 01 12:00:00 UTC 2026 - ahjolinna <ahjolinna@yahoo.com>
+
+- From Omarchy 4.6: raise the Mesa and NVIDIA shader caches from the
+  drivers' 1 GiB to 4 GiB in /usr/lib/environment.d, so a game that
+  fills the cache does not evict shaders and compile them again. They
+  are limits, applied per Flatpak application, and a value already set
+  in the environment or in ~/.config/environment.d wins.
+- Add Omarchy's network and memory sysctls:
+  tcp_slow_start_after_idle 0, tcp_notsent_lowat 128 KiB, 16 MiB
+  rmem_max, wmem_max and tcp_wmem maximum, and vm.stat_interval 10.
+  tcp_rmem keeps the kernel's 32 MiB maximum.
+- Turn off khugepaged defrag with a tmpfiles line, so the background
+  huge-page collapser does not compact memory. Page faults still get
+  huge pages as before.
+- Release 23. The repository already has 0.4.0-21.1.
+
+-------------------------------------------------------------------
+Tue Dec 01 10:30:00 UTC 2026 - ahjolinna <ahjolinna@yahoo.com>
+
+- Start the Flatpak seeder from atropos-seed-flatpaks.timer instead of
+  multi-user.target. The service was skipped by its marker condition on
+  every boot after the first, but systemd checks a condition only once
+  the unit's After= ordering is met, so boot still pulled in
+  NetworkManager-wait-online and held multi-user.target and
+  graphical.target for it: 16.9 s instead of about 11 s on the test
+  machine. The timer has the condition now, and when it is skipped
+  nothing waits for the network. On the first boot the timer fires at
+  once and the service waits for the network without holding a target.
+- Remove the old multi-user.target.wants link on upgrade. The preset
+  helper enables the timer as a new unit.
+- Read the timer's condition in the Welcome Center page. On a seeded
+  system the service is never started, so its own condition is never
+  checked, and the page would have said the applications were still
+  installing.
+- Release 22. The repository already has 0.4.0-21.1.
+
+-------------------------------------------------------------------
 Sat Nov 07 19:00:00 UTC 2026 - ahjolinna <ahjolinna@yahoo.com>
 
 - Un-blacklist rndis_host, so a phone in USB tethering mode gets a

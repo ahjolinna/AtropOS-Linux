@@ -1,4 +1,81 @@
 -------------------------------------------------------------------
+Sat Dec 12 20:25:00 UTC 2026 - ahjolinna <ahjolinna@yahoo.com>
+
+- Require otium, the AtropOS break reminders (tray widget, System
+  Settings > Workspace > Breaks). It replaces the Safe Eyes Flatpak,
+  which atropos-performance 0.4.0-30 no longer installs and removes once
+  from systems that have it.
+- Require lsb-release, for /usr/bin/lsb_release. conky configs and
+  scripts that name the distribution call it.
+- Require heimdall, which flashes Samsung phones and tablets in download
+  mode, where fastboot from android-tools does not work.
+- Release 48. The repository already has 0.4.0-47.1.
+
+-------------------------------------------------------------------
+Tue Dec 01 22:00:00 UTC 2026 - ahjolinna <ahjolinna@yahoo.com>
+
+- Require distribution-logos-AtropOS instead of
+  distribution-logos-openSUSE-MicroOS, so About this System shows the
+  AtropOS crown. AtropOS-release 20261020-8 ships it, and it obsoletes
+  the MicroOS flavour.
+- Release 47. The repository already has 0.4.0-46.1.
+
+-------------------------------------------------------------------
+Tue Dec 01 17:00:00 UTC 2026 - ahjolinna <ahjolinna@yahoo.com>
+
+- atropos-default-shell reads /etc/passwd instead of getent passwd.
+  getent also lists LDAP and SSSD accounts, which chsh cannot change,
+  so on such a machine the migration marker was never written and
+  every boot tried again.
+- Release 46. The repository already has 0.4.0-45.1.
+
+-------------------------------------------------------------------
+Tue Dec 01 08:00:00 UTC 2026 - ahjolinna <ahjolinna@yahoo.com>
+
+- Keep fewer root snapshots. snapper's installation helper writes
+  NUMBER_LIMIT="2-10" and NUMBER_LIMIT_IMPORTANT="4-10", and on a
+  read-only root transactional-update marks every old root snapshot
+  important, so up to 10 stayed. Each has a boot menu entry per kernel
+  and its own initrds on the 1 GB ESP. %post base sets both limits to
+  "2-3": the root in use and 3 older ones, or 2 when the quota limits
+  are reached. Only the installer's values are replaced. Agama writes
+  them after the packages, so a new install gets the change from the
+  next update of this package.
+- Release 45. The repository already has 0.4.0-44.1.
+
+-------------------------------------------------------------------
+Tue Dec 01 05:00:00 UTC 2026 - ahjolinna <ahjolinna@yahoo.com>
+
+- Suggest atropos-vole in patterns-atropos-base: Endgame Gear wireless
+  mice in Plasma's battery widget and in System Settings. It is
+  optional: a Suggests installs nothing, and AtropOS also has
+  recommends off, so it is picked by hand.
+- Tested in a Slowroll container with dupAllowVendorChange and
+  onlyRequires, its package database cut to the host's package names:
+  dup upgrades base, nvidia and debug from 43.1 without a solver
+  question and does not install atropos-vole, the same plan as a
+  release 44 without the Suggests.
+- Release 44. The repository already has 0.4.0-43.1.
+
+-------------------------------------------------------------------
+Sat Nov 21 17:23:53 UTC 2026 - ahjolinna <ahjolinna@yahoo.com>
+
+- Require libnvidia-egl-wayland21 in patterns-atropos-nvidia.
+  nvidia-gl-G07 accepts either EGL Wayland platform, and the solver
+  picked libnvidia-egl-wayland1 1.1.22. It leaks about four sync_file
+  descriptors per notification popup, so plasmashell reached the 1024
+  soft limit after 8 to 15 hours, the panel froze on "Could not create
+  EGL surface", and plasmashell exited 255. egl-wayland2 does not leak,
+  and its 09_ platform file loads first.
+- Also require libnvidia-egl-wayland1. Otherwise a fresh solve drops it,
+  because egl-wayland2 alone satisfies nvidia-gl-G07. Upgraded systems
+  keep both, and fresh installs now match them.
+- Tested in a Slowroll container with dupAllowVendorChange from
+  release 42.1: dup installs libnvidia-egl-wayland21 without a solver
+  question, and a fresh install gets both libraries.
+- Release 43. The repository already has 0.4.0-42.1.
+
+-------------------------------------------------------------------
 Tue Nov 10 03:30:00 UTC 2026 - ahjolinna <ahjolinna@yahoo.com>
 
 - Correct the patterns-atropos-nvidia comment and description.

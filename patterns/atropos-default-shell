@@ -54,7 +54,10 @@ while IFS=: read -r user _ uid _ _ _ shell _; do
                 ;;
         esac
     fi
-done < <(getent passwd)
+# Local accounts only. getent also lists LDAP and SSSD accounts, which
+# chsh cannot change: the marker was never written and every boot tried
+# again.
+done < /etc/passwd
 
 if [ "$failed" -ne 0 ]; then
     exit 1

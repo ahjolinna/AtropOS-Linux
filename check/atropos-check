@@ -126,6 +126,30 @@ file_contains() {
     [[ -f "$file" ]] && grep -q -F -- "$needle" "$file"
 }
 
+# A temporary file next to FILE. Renaming it over FILE is then atomic, and
+# it gets the SELinux type of that directory. From /tmp, mv kept the
+# 0600 mode mktemp gives and the tmp label.
+tmp_beside() {
+    mktemp "$(dirname "$1")/.atropos-check.XXXXXX"
+}
+
+# Put a finished temporary file in place of FILE. Keep the old file's
+# mode and owner, or use 0644 for a new one: Discover and Baloo read
+# /etc/xdg as the user, and could not read a 0600 file.
+commit_tmp() {
+    local tmp=$1 file=$2
+    if [[ -e "$file" ]]; then
+        chmod --reference="$file" "$tmp" && chown --reference="$file" "$tmp" \
+            || { rm -f "$tmp"; return 1; }
+    else
+        chmod 0644 "$tmp" || { rm -f "$tmp"; return 1; }
+    fi
+    mv -f "$tmp" "$file" || { rm -f "$tmp"; return 1; }
+    if [[ -x /usr/sbin/restorecon ]]; then
+        /usr/sbin/restorecon "$file" 2>/dev/null || :
+    fi
+}
+
 # Write stdin to a path. Creates the directory. Fails when it is not writable.
 write_file() {
     local file=$1
@@ -136,9 +160,9 @@ write_file() {
     if [[ -e "$file" && ! -w "$file" ]]; then
         return 1
     fi
-    tmp=$(mktemp /tmp/atropos-check.XXXXXX) || return 1
+    tmp=$(tmp_beside "$file") || return 1
     cat > "$tmp" || { rm -f "$tmp"; return 1; }
-    mv "$tmp" "$file"
+    commit_tmp "$tmp" "$file"
 }
 
 # Set KEY=value in a shell-style config. Other lines stay.
@@ -150,7 +174,7 @@ write_shell_key() {
     if [[ -e "$file" && ! -w "$file" ]]; then
         return 1
     fi
-    tmp=$(mktemp /tmp/atropos-check.XXXXXX) || return 1
+    tmp=$(tmp_beside "$file") || return 1
     if [[ ! -f "$file" ]]; then
         printf '%s=%s\n' "$key" "$value" > "$tmp" || { rm -f "$tmp"; return 1; }
     elif grep -Eq "^[[:space:]]*${key}[[:space:]]*=" "$file"; then
@@ -162,7 +186,7 @@ write_shell_key() {
         cat "$file" > "$tmp" || { rm -f "$tmp"; return 1; }
         printf '%s=%s\n' "$key" "$value" >> "$tmp" || { rm -f "$tmp"; return 1; }
     fi
-    mv "$tmp" "$file"
+    commit_tmp "$tmp" "$file"
 }
 
 # Set key=value inside an INI section. Other keys stay.
@@ -175,7 +199,7 @@ write_ini_key() {
     if [[ -e "$file" && ! -w "$file" ]]; then
         return 1
     fi
-    tmp=$(mktemp /tmp/atropos-check.XXXXXX) || return 1
+    tmp=$(tmp_beside "$file") || return 1
     if [[ ! -f "$file" ]]; then
         printf '[%s]\n%s=%s\n' "$section" "$key" "$value" > "$tmp" || { rm -f "$tmp"; return 1; }
     else
@@ -213,7 +237,7 @@ write_ini_key() {
             }
         ' "$file" > "$tmp" || { rm -f "$tmp"; return 1; }
     fi
-    mv "$tmp" "$file"
+    commit_tmp "$tmp" "$file"
 }
 
 ini_has() {

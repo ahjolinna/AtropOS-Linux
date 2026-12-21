@@ -9,7 +9,7 @@
 
 Name:           atropos-performance
 Version:        0.4.0
-Release:        21
+Release:        31
 Summary:        AtropOS desktop performance defaults
 License:        (GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL) AND Apache-2.0 AND ISC AND CC0-1.0 AND GPL-3.0-or-later AND GPL-2.0-or-later AND LGPL-2.0-or-later
 Group:          System/Base
@@ -46,7 +46,6 @@ Source22:       60-ioschedulers.rules
 Source23:       60-usb-dirty-pages-udev.rules
 Source24:       atropos-usb-dirty-pages
 Source25:       20-audio-pm.conf
-Source26:       20-audio-pm.rules
 Source27:       98-atropos-watchdog.conf
 Source28:       00-atropos-limits.conf
 Source29:       00-atropos-killuserprocesses.conf
@@ -98,6 +97,20 @@ Source71:       40-atropos-editor.conf
 Source72:       atropos-editor.sh
 Source73:       49-atropos-desktop.rules
 Source74:       50-blacklist-rndis.conf
+Source75:       atropos-seed-flatpaks.timer
+Source76:       60-atropos-shader-cache.conf
+Source77:       atropos-thp.conf
+Source78:       atropos-fstab-noatime
+Source79:       atropos-btrfs-reclaim.conf
+Source80:       61-atropos-writeback-limits.rules
+Source81:       30-atropos-amdgpu.conf
+Source82:       80-atropos-accounting.conf
+Source83:       80-atropos-user-service.conf
+Source84:       80-atropos-session-oom.conf
+Source85:       atropos-oomd.cil
+Source86:       flatpak-retired.txt
+Source87:       atropos-tuned-balanced.conf
+Source88:       atropos-tuned-powersave.conf
 Requires:       zram-generator
 Requires:       flatpak
 Requires:       systemd-experimental
@@ -159,12 +172,22 @@ Hold Space to open it. Ark is an RPM, not a seeded Flatpak.
 install -D -m 0644 %{SOURCE0} %{buildroot}%{_sysconfdir}/sysctl.d/11-atropos-performance.conf
 install -D -m 0644 %{SOURCE1} %{buildroot}%{_prefix}/lib/systemd/zram-generator.conf.d/00-atropos.conf
 install -D -m 0644 %{SOURCE2} %{buildroot}%{_prefix}/lib/systemd/system.conf.d/00-atropos.conf
+install -D -m 0644 %{SOURCE82} %{buildroot}%{_prefix}/lib/systemd/system.conf.d/80-atropos-accounting.conf
+install -D -m 0644 %{SOURCE83} %{buildroot}%{_unitdir}/user@.service.d/80-atropos.conf
+install -D -m 0644 %{SOURCE85} %{buildroot}%{_datadir}/selinux/packages/targeted/atropos-oomd.cil
+# The session units that end the session when killed. See the file.
+for unit in plasma-kwin_wayland plasma-ksmserver dbus-broker; do
+    install -D -m 0644 %{SOURCE84} %{buildroot}%{_userunitdir}/$unit.service.d/80-atropos-oomd.conf
+done
 install -D -m 0644 %{SOURCE3} %{buildroot}%{_prefix}/lib/systemd/user.conf.d/00-atropos.conf
 install -D -m 0644 %{SOURCE4} %{buildroot}%{_prefix}/lib/systemd/journald.conf.d/00-atropos.conf
 install -D -m 0644 %{SOURCE5} %{buildroot}%{_prefix}/lib/systemd/system-preset/80-atropos.preset
 install -D -m 0755 %{SOURCE6} %{buildroot}%{_libexecdir}/atropos-seed-flatpaks
+install -D -m 0755 %{SOURCE78} %{buildroot}%{_libexecdir}/atropos-fstab-noatime
 install -D -m 0644 %{SOURCE7} %{buildroot}%{_unitdir}/atropos-seed-flatpaks.service
+install -D -m 0644 %{SOURCE75} %{buildroot}%{_unitdir}/atropos-seed-flatpaks.timer
 install -D -m 0644 %{SOURCE8} %{buildroot}%{_datadir}/atropos/flatpak-preinstall.txt
+install -D -m 0644 %{SOURCE86} %{buildroot}%{_datadir}/atropos/flatpak-retired.txt
 install -D -m 0644 %{SOURCE9} %{buildroot}%{_prefix}/lib/systemd/oomd.conf.d/00-atropos.conf
 install -D -m 0644 %{SOURCE10} %{buildroot}%{_prefix}/lib/systemd/system/system.slice.d/00-atropos.conf
 install -D -m 0644 %{SOURCE11} %{buildroot}%{_prefix}/lib/systemd/system/user.slice.d/00-atropos.conf
@@ -181,14 +204,15 @@ install -D -m 0644 %{SOURCE52} %{buildroot}%{_datadir}/fontconfig/conf.avail/91-
 install -d %{buildroot}%{_sysconfdir}/fonts/conf.d
 ln -s ../../../usr/share/fontconfig/conf.avail/91-atropos-source-fonts.conf \
     %{buildroot}%{_sysconfdir}/fonts/conf.d/91-atropos-source-fonts.conf
-install -D -m 0644 %{SOURCE19} %{buildroot}%{_prefix}/kernel/cmdline.d/00-atropos-silent.conf
+install -D -m 0644 %{SOURCE19} %{buildroot}%{_prefix}/lib/kernel/cmdline.d/00-atropos-silent.conf
 install -D -m 0644 %{SOURCE20} %{buildroot}%{_prefix}/etc/transactional-update.conf.d/atropos.conf
 install -D -m 0644 %{SOURCE21} %{buildroot}%{_prefix}/lib/modules-load.d/ntsync.conf
 install -D -m 0644 %{SOURCE22} %{buildroot}%{_prefix}/lib/udev/rules.d/60-ioschedulers.rules
 install -D -m 0644 %{SOURCE23} %{buildroot}%{_prefix}/lib/udev/rules.d/60-usb-dirty-pages-udev.rules
+install -D -m 0644 %{SOURCE80} %{buildroot}%{_prefix}/lib/udev/rules.d/61-atropos-writeback-limits.rules
 install -D -m 0755 %{SOURCE24} %{buildroot}%{_prefix}/lib/atropos-usb-dirty-pages
 install -D -m 0644 %{SOURCE25} %{buildroot}%{_prefix}/lib/modprobe.d/20-audio-pm.conf
-install -D -m 0644 %{SOURCE26} %{buildroot}%{_prefix}/lib/udev/rules.d/20-audio-pm.rules
+install -D -m 0644 %{SOURCE81} %{buildroot}%{_prefix}/lib/modprobe.d/30-atropos-amdgpu.conf
 install -D -m 0644 %{SOURCE27} %{buildroot}%{_prefix}/lib/modprobe.d/98-atropos-watchdog.conf
 # /etc, not /usr/lib: only a file of the same name in /etc masks
 # suse-module-tools' rndis_host blacklist.
@@ -226,9 +250,16 @@ ln -s ../atropos-ssh-agent.service %{buildroot}%{_userunitdir}/default.target.wa
 install -D -m 0644 %{SOURCE55} %{buildroot}%{_sysconfdir}/plasmalogin.conf
 install -D -m 0644 %{SOURCE56} %{buildroot}%{_datadir}/plasma/plasma-welcome/extra-pages/01-flatpaks.qml
 install -D -m 0644 %{SOURCE57} %{buildroot}%{_prefix}/lib/tmpfiles.d/atropos-tuned-log.conf
+install -D -m 0644 %{SOURCE77} %{buildroot}%{_prefix}/lib/tmpfiles.d/atropos-thp.conf
+install -D -m 0644 %{SOURCE79} %{buildroot}%{_prefix}/lib/tmpfiles.d/atropos-btrfs-reclaim.conf
 install -D -m 0644 %{SOURCE68} %{buildroot}%{_unitdir}/tuned-ppd.service.d/10-atropos-tuned-ppd.conf
+# The stock balanced and powersave profiles with HDA power saving off.
+# /etc: tuned has no vendor directory that comes before /usr/lib.
+install -D -m 0644 %{SOURCE87} %{buildroot}%{_sysconfdir}/tuned/profiles/balanced/tuned.conf
+install -D -m 0644 %{SOURCE88} %{buildroot}%{_sysconfdir}/tuned/profiles/powersave/tuned.conf
 install -D -m 0644 %{SOURCE70} %{buildroot}%{_unitdir}/thermald.service.d/10-atropos-thermald-intel.conf
 install -D -m 0644 %{SOURCE71} %{buildroot}%{_prefix}/lib/environment.d/40-atropos-editor.conf
+install -D -m 0644 %{SOURCE76} %{buildroot}%{_prefix}/lib/environment.d/60-atropos-shader-cache.conf
 install -D -m 0644 %{SOURCE72} %{buildroot}%{_sysconfdir}/profile.d/atropos-editor.sh
 install -D -m 0644 %{SOURCE73} %{buildroot}%{_datadir}/polkit-1/rules.d/49-atropos-desktop.rules
 install -D -m 0644 %{SOURCE58} %{buildroot}%{_prefix}/lib/udev/rules.d/90-atropos-hide-system-disk.rules
@@ -250,10 +281,10 @@ mkdir -p %{buildroot}%{_unitdir}/graphical.target.wants
 ln -s ../tuned-ppd.service %{buildroot}%{_unitdir}/graphical.target.wants/tuned-ppd.service
 
 %pre
-%service_add_pre atropos-seed-flatpaks.service atropos-powertop.service atropos-iw-set-regdomain.path atropos-configure-firefox.path atropos-hide-system-disk.service atropos-formcard-overlay.service atropos-bootloader-show.service atropos-bootloader-hide.service
+%service_add_pre atropos-seed-flatpaks.service atropos-seed-flatpaks.timer atropos-powertop.service atropos-iw-set-regdomain.path atropos-configure-firefox.path atropos-hide-system-disk.service atropos-formcard-overlay.service atropos-bootloader-show.service atropos-bootloader-hide.service
 
 %post
-%service_add_post atropos-seed-flatpaks.service atropos-powertop.service atropos-iw-set-regdomain.path atropos-configure-firefox.path atropos-hide-system-disk.service atropos-formcard-overlay.service atropos-bootloader-show.service atropos-bootloader-hide.service
+%service_add_post atropos-seed-flatpaks.service atropos-seed-flatpaks.timer atropos-powertop.service atropos-iw-set-regdomain.path atropos-configure-firefox.path atropos-hide-system-disk.service atropos-formcard-overlay.service atropos-bootloader-show.service atropos-bootloader-hide.service
 # systemd-oomd.service, thermald.service, and transactional-update.timer
 # are owned by other packages, so the preset helper will not select them.
 # Apply 80-atropos.preset directly. The timer is disabled there; the unit
@@ -268,11 +299,20 @@ if [ -x /usr/bin/systemctl ]; then
     systemctl --no-reload preset tuned.service >/dev/null 2>&1 || :
     systemctl --no-reload preset tuned-ppd.service >/dev/null 2>&1 || :
 fi
+# Release 21 and older enabled the seeder service in multi-user.target.
+# The timer starts it now, and the preset helper enables the timer as a
+# new unit. The service has no [Install] section left, so remove its
+# old multi-user.target.wants link here. disable removes a link even
+# without one.
+if [ "$1" -ge 2 ] && [ -x /usr/bin/systemctl ]; then
+    systemctl --no-reload disable atropos-seed-flatpaks.service >/dev/null 2>&1 || :
+fi
 # A fresh install leaves the download for atropos-seed-flatpaks.service,
 # so Welcome Center can show it. An upgrade keeps the old marker, which
 # would hide applications added to the list. Drop that marker when one
-# is missing. The next boot installs it. Do not install from this
-# script: that finished before the first login.
+# is missing, or when an application AtropOS has replaced is still
+# installed. The next boot installs or removes it. Do not do either from
+# this script: that finished before the first login.
 if [ "$1" -ge 2 ] && [ -f /var/lib/atropos/flatpaks-seeded ] && [ -x %{_libexecdir}/atropos-seed-flatpaks ]; then
     %{_libexecdir}/atropos-seed-flatpaks --missing || rm -f /var/lib/atropos/flatpaks-seeded
 fi
@@ -292,17 +332,55 @@ if [ ! -e /.kconfig ] && [ ! -e /.profile ]; then
     fi
 fi
 
+# Once, on the upgrade from a release without noatime. New installs get it
+# from atropos-agama-post, which runs the same script on the target. Not on
+# every upgrade, so a noatime someone removes stays removed. Inside
+# transactional-update this edits the new snapshot's /etc/fstab, used from
+# the next boot.
+%triggerpostun -- atropos-performance < 0.4.0-24
+if [ -x %{_libexecdir}/atropos-fstab-noatime ]; then
+    %{_libexecdir}/atropos-fstab-noatime /etc/fstab || :
+fi
+
 %preun
-%service_del_preun atropos-seed-flatpaks.service atropos-powertop.service atropos-iw-set-regdomain.path atropos-configure-firefox.path atropos-hide-system-disk.service atropos-formcard-overlay.service atropos-bootloader-show.service atropos-bootloader-hide.service
+%service_del_preun atropos-seed-flatpaks.service atropos-seed-flatpaks.timer atropos-powertop.service atropos-iw-set-regdomain.path atropos-configure-firefox.path atropos-hide-system-disk.service atropos-formcard-overlay.service atropos-bootloader-show.service atropos-bootloader-hide.service
 if [ "$1" -eq 0 ] && [ -x /usr/bin/systemctl ]; then
     systemctl --no-reload disable --no-warn systemd-oomd.service >/dev/null 2>&1 || :
 fi
 
 %postun
-%service_del_postun atropos-seed-flatpaks.service atropos-powertop.service atropos-iw-set-regdomain.path atropos-configure-firefox.path atropos-hide-system-disk.service atropos-formcard-overlay.service atropos-bootloader-show.service atropos-bootloader-hide.service
+%service_del_postun atropos-seed-flatpaks.service atropos-seed-flatpaks.timer atropos-powertop.service atropos-iw-set-regdomain.path atropos-configure-firefox.path atropos-hide-system-disk.service atropos-formcard-overlay.service atropos-bootloader-show.service atropos-bootloader-hide.service
 # The preset file is gone on erase, so MicroOS may enable the timer again.
 if [ "$1" -eq 0 ] && [ -x /usr/bin/systemctl ]; then
     systemctl --no-reload preset transactional-update.timer >/dev/null 2>&1 || :
+fi
+# Remove the systemd-oomd SELinux module on erase, as
+# %%selinux_modules_uninstall does.
+if [ "$1" -eq 0 ] && [ -x /usr/sbin/semodule ]; then
+    [ -e /etc/selinux/config ] && . /etc/selinux/config
+    if [ "${SELINUXTYPE:-}" = targeted ]; then
+        /usr/sbin/semodule -n -X 200 -s targeted -r atropos-oomd >/dev/null 2>&1 || :
+        if [ -x /usr/sbin/selinuxenabled ] && /usr/sbin/selinuxenabled \
+            && [ -z "${TRANSACTIONAL_UPDATE:-}" ]; then
+            /usr/sbin/load_policy || :
+        fi
+    fi
+fi
+
+# The SELinux module that lets systemd-oomd kill (atropos-oomd.cil explains
+# it). The same steps as %%selinux_modules_install, without the
+# %%selinux_requires dependencies: the base pattern already requires the
+# SELinux stack. %%posttrans and not %%post, because semodule comes from
+# policycoreutils, which a fresh install may lay down after this package.
+# Inside transactional-update the new snapshot loads the policy at boot.
+%posttrans
+[ -e /etc/selinux/config ] && . /etc/selinux/config
+if [ "${SELINUXTYPE:-}" = targeted ] && [ -x /usr/sbin/semodule ]; then
+    /usr/sbin/semodule -n -s targeted -X 200 -i %{_datadir}/selinux/packages/targeted/atropos-oomd.cil || :
+    if [ -x /usr/sbin/selinuxenabled ] && /usr/sbin/selinuxenabled \
+        && [ -z "${TRANSACTIONAL_UPDATE:-}" ]; then
+        /usr/sbin/load_policy || :
+    fi
 fi
 
 %files
@@ -315,6 +393,19 @@ fi
 %{_prefix}/lib/systemd/zram-generator.conf.d/00-atropos.conf
 %dir %{_prefix}/lib/systemd/system.conf.d
 %{_prefix}/lib/systemd/system.conf.d/00-atropos.conf
+%{_prefix}/lib/systemd/system.conf.d/80-atropos-accounting.conf
+%dir %{_unitdir}/user@.service.d
+%{_unitdir}/user@.service.d/80-atropos.conf
+%dir %{_datadir}/selinux
+%dir %{_datadir}/selinux/packages
+%dir %{_datadir}/selinux/packages/targeted
+%{_datadir}/selinux/packages/targeted/atropos-oomd.cil
+%dir %{_userunitdir}/plasma-kwin_wayland.service.d
+%{_userunitdir}/plasma-kwin_wayland.service.d/80-atropos-oomd.conf
+%dir %{_userunitdir}/plasma-ksmserver.service.d
+%{_userunitdir}/plasma-ksmserver.service.d/80-atropos-oomd.conf
+%dir %{_userunitdir}/dbus-broker.service.d
+%{_userunitdir}/dbus-broker.service.d/80-atropos-oomd.conf
 %dir %{_prefix}/lib/systemd/user.conf.d
 %{_prefix}/lib/systemd/user.conf.d/00-atropos.conf
 %dir %{_prefix}/lib/systemd/journald.conf.d
@@ -327,11 +418,14 @@ fi
 %dir %{_prefix}/lib/systemd/system/user.slice.d
 %{_prefix}/lib/systemd/system/user.slice.d/00-atropos.conf
 %{_libexecdir}/atropos-seed-flatpaks
+%{_libexecdir}/atropos-fstab-noatime
 %{_unitdir}/atropos-seed-flatpaks.service
+%{_unitdir}/atropos-seed-flatpaks.timer
 %{_unitdir}/atropos-powertop.service
 %{_prefix}/lib/disable-usb-autosuspend-for-input-devices
 %dir %{_datadir}/atropos
 %{_datadir}/atropos/flatpak-preinstall.txt
+%{_datadir}/atropos/flatpak-retired.txt
 %dir %{_sysconfdir}/skel/.config
 %{_sysconfdir}/skel/.config/kdeglobals
 %{_sysconfdir}/skel/.config/plasmarc
@@ -348,11 +442,12 @@ fi
 %dir %{_sysconfdir}/fonts
 %dir %{_sysconfdir}/fonts/conf.d
 %{_sysconfdir}/fonts/conf.d/91-atropos-source-fonts.conf
-# sdbootutil reads this directory after /etc/kernel/cmdline. It is not
-# shipped by filesystem or sdbootutil in the OBS build root.
-%dir %{_prefix}/kernel
-%dir %{_prefix}/kernel/cmdline.d
-%{_prefix}/kernel/cmdline.d/00-atropos-silent.conf
+# sdbootutil 1+git20261111 reads /usr/lib/kernel/cmdline.d after
+# /etc/kernel/cmdline. /usr/kernel/cmdline.d is not read. tuned, udev,
+# and dracut own /usr/lib/kernel as mode 0755. Share that mode.
+%dir %attr(0755,root,root) %{_prefix}/lib/kernel
+%dir %attr(0755,root,root) %{_prefix}/lib/kernel/cmdline.d
+%{_prefix}/lib/kernel/cmdline.d/00-atropos-silent.conf
 # transactional-update owns this directory when it is installed. It is not
 # in the OBS build root.
 %dir %{_prefix}/etc/transactional-update.conf.d
@@ -361,14 +456,15 @@ fi
 %{_prefix}/lib/modules-load.d/ntsync.conf
 %dir %{_prefix}/lib/modprobe.d
 %{_prefix}/lib/modprobe.d/20-audio-pm.conf
+%{_prefix}/lib/modprobe.d/30-atropos-amdgpu.conf
 %{_prefix}/lib/modprobe.d/98-atropos-watchdog.conf
 %dir %{_sysconfdir}/modprobe.d
 %config(noreplace) %{_sysconfdir}/modprobe.d/50-blacklist-rndis.conf
 %dir %{_prefix}/lib/udev
 %dir %{_prefix}/lib/udev/rules.d
-%{_prefix}/lib/udev/rules.d/20-audio-pm.rules
 %{_prefix}/lib/udev/rules.d/60-ioschedulers.rules
 %{_prefix}/lib/udev/rules.d/60-usb-dirty-pages-udev.rules
+%{_prefix}/lib/udev/rules.d/61-atropos-writeback-limits.rules
 %{_prefix}/lib/udev/rules.d/85-iw-regulatory.rules
 %{_prefix}/lib/udev/rules.d/60-openrgb.rules
 %dir %{_prefix}/lib/sysusers.d
@@ -382,6 +478,7 @@ fi
 %{_prefix}/lib/environment.d/60-atropos-ssh-askpass.conf
 %{_prefix}/lib/environment.d/60-atropos-ssh-auth-sock.conf
 %{_prefix}/lib/environment.d/40-atropos-editor.conf
+%{_prefix}/lib/environment.d/60-atropos-shader-cache.conf
 %dir %{_sysconfdir}/profile.d
 %{_sysconfdir}/profile.d/atropos-editor.sh
 # polkit owns these with these modes. A different mode is a file conflict,
@@ -426,8 +523,14 @@ fi
 %{_datadir}/plasma/plasma-welcome/extra-pages/01-flatpaks.qml
 %dir %{_prefix}/lib/tmpfiles.d
 %{_prefix}/lib/tmpfiles.d/atropos-tuned-log.conf
+%{_prefix}/lib/tmpfiles.d/atropos-thp.conf
+%{_prefix}/lib/tmpfiles.d/atropos-btrfs-reclaim.conf
 %dir %{_unitdir}/tuned-ppd.service.d
 %{_unitdir}/tuned-ppd.service.d/10-atropos-tuned-ppd.conf
+%dir %{_sysconfdir}/tuned/profiles/balanced
+%config(noreplace) %{_sysconfdir}/tuned/profiles/balanced/tuned.conf
+%dir %{_sysconfdir}/tuned/profiles/powersave
+%config(noreplace) %{_sysconfdir}/tuned/profiles/powersave/tuned.conf
 %dir %{_unitdir}/thermald.service.d
 %{_unitdir}/thermald.service.d/10-atropos-thermald-intel.conf
 %{_prefix}/lib/udev/rules.d/90-atropos-hide-system-disk.rules
