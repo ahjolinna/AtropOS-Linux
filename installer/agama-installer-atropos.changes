@@ -1,4 +1,13 @@
 -------------------------------------------------------------------
+Mon Dec 21 12:00:00 UTC 2026 - ahjolinna <ahjolinna@yahoo.com>
+
+- Testing branch: build as Tyche, the testing ISO, in the OBS package
+  agama-installer-Tyche. Name the image AtropOS_Tyche, so its ISOs do
+  not replace main's AtropOS_Desktop ISOs in the same images/iso
+  folder. scuttler-kiosk comes from home:ahjolinna:images/scuttler, a
+  branch of home:Mighty23:Scuttler built against Slowroll.
+
+-------------------------------------------------------------------
 Tue Dec 01 13:00:00 UTC 2026 - ahjolinna <ahjolinna@yahoo.com>
 
 - Add noatime to every btrfs line of the target's /etc/fstab in

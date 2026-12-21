@@ -3,17 +3,21 @@
 <!-- OBS-Profiles: @BUILD_FLAVOR@ -->
 <!-- OBS-IgnorePackage: NetworkManager-branding-openSUSE -->
 
-<image schemaversion="7.5" name="AtropOS_Desktop">
+<!-- Testing branch: Tyche. A different image name than main's
+     AtropOS_Desktop, so this ISO does not replace
+     AtropOS_Desktop.x86_64-Online.iso in images/iso, the file the README
+     and the site link to. Keep it when merging main into testing. -->
+<image schemaversion="7.5" name="AtropOS_Tyche">
     <description type="system">
         <author>Alexander W. Ahjolinna</author>
         <contact>ahjolinna@yahoo.com</contact>
-        <specification>AtropOS Installer ISO</specification>
+        <specification>AtropOS Tyche testing installer ISO</specification>
     </description>
     <profiles>
         <!-- use at most 16 characters for the profile name, it is used in the ISO Volume ID -->
         <!-- which is limited to max. 32 characters -->
-        <profile name="Offline" description="AtropOS Desktop offline installer (all packages embedded)" import="true"/>
-        <profile name="Online" description="AtropOS Desktop online installer (packages from network)" import="true"/>
+        <profile name="Offline" description="AtropOS Tyche testing offline installer (all packages embedded)" import="true"/>
+        <profile name="Online" description="AtropOS Tyche testing online installer (packages from network)" import="true"/>
     </profiles>
     <preferences>
         <version>%OS_VERSION_ID%</version>
