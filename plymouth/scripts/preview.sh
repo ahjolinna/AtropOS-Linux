@@ -36,8 +36,9 @@ if text_i >= 0:
         "-geometry", f"+{round(tx)}+{round(ty)}", "-composite",
     ]
 if prompt:
-    font = max(16, min(48, int(18 * scale)))
-    # Approximate the pango label the script draws, then sit it on the slogan.
+    font = max(18, min(56, int(22 * scale)))
+    # Approximate the pango label the script draws, then sit it below the
+    # gear and slogan, centered on the screen.
     label = subprocess.check_output([
         "magick", "-background", "none", "-fill", "white", "-font", "DejaVu-Sans",
         "-pointsize", str(font), f"label:{prompt}", "-format", "%w %h", "info:"
@@ -50,11 +51,12 @@ if prompt:
     ], text=True).split()
     ew, eh = int(slabel[0]), int(slabel[1])
     gap = 8 * scale
-    bottom = ty - 16 * scale
-    top = bottom - ph - gap - eh
+    top = oy + 338 * scale + 32 * scale
+    if top + ph + gap + eh > sh - 12:
+        top = sh - 12 - ph - gap - eh
     if top < 12:
         top = 12
-    center = tx + tw / 2
+    center = sw / 2
     cmd += [
         "(", "-background", "none", "-fill", "white", "-font", "DejaVu-Sans",
         "-pointsize", str(font), f"label:{prompt}", ")",

@@ -1,4 +1,12 @@
 -------------------------------------------------------------------
+Mon Dec 21 20:30:00 UTC 2026 - ahjolinna <ahjolinna@yahoo.com>
+
+- Draw the disk passphrase below the gear and "Experience Freedom!"
+  instead of in the middle of the screen. The prompt was drawn on top
+  of the gear, so both were hard to read.
+- Release 16. The repository already has 0.1.0-15.1.
+
+-------------------------------------------------------------------
 Wed Dec 09 21:22:33 UTC 2026 - ahjolinna <ahjolinna@yahoo.com>
 
 - Keep the finished boot picture up until the login screen. The gear

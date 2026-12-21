@@ -8,7 +8,7 @@
 
 Name:           plymouth-theme-atropos
 Version:        0.1.0
-Release:        15
+Release:        16
 Summary:        AtropOS Plymouth boot splash
 License:        GPL-2.0-or-later
 Group:          System/Base
@@ -27,7 +27,7 @@ Requires:       dracut
 
 %description
 AtropOS boot splash. A black screen plays the gear, then
-"Experience Freedom!". The passphrase prompt sits in the middle of the screen.
+"Experience Freedom!". The passphrase prompt sits centered below them.
 There is no vendor logo.
 
 The package selects this theme. The openSUSE branding package remains
