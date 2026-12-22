@@ -8,8 +8,8 @@
 #
 
 Name:           atropos-howdy
-Version:        0.1.0
-Release:        2
+Version:        0.1.1
+Release:        1
 Summary:        System Settings page to set up face unlock
 License:        GPL-2.0-or-later
 Group:          System/GUI/KDE
