@@ -3,7 +3,8 @@ Tue Dec 22 01:56:27 UTC 2026 - ahjolinna <ahjolinna@yahoo.com>
 
 - The package check no longer reads the build machine's sign-in files.
   A build root without Plasma Login Manager was reported as bad-pam.
-- Release 2.
+- Release 2. The repository already has 0.1.0-1.1; release 1 did not
+  build.
 
 -------------------------------------------------------------------
 Tue Dec 22 01:26:11 UTC 2026 - ahjolinna <ahjolinna@yahoo.com>
