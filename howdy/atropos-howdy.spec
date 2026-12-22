@@ -8,7 +8,7 @@
 #
 
 Name:           atropos-howdy
-Version:        0.1.1
+Version:        0.1.2
 Release:        1
 Summary:        System Settings page to set up face unlock
 License:        GPL-2.0-or-later
@@ -30,14 +30,23 @@ BuildRequires:  cmake(Qt6Core)
 BuildRequires:  cmake(Qt6DBus)
 BuildRequires:  cmake(Qt6Qml)
 BuildRequires:  cmake(Qt6Quick)
-# %%check runs the helper tests. They do not need D-Bus, Howdy, or a display.
+# %%check runs the helper tests. They do not need D-Bus or Howdy.
 BuildRequires:  python3
+# %%check also opens the page itself, off screen.
+BuildRequires:  kf6-kcmutils-imports
+BuildRequires:  kf6-kirigami-imports
+BuildRequires:  qt6-declarative-imports
+BuildRequires:  qt6-declarative-tools
 Requires:       python3
 Requires:       python3-dbus-python
 Requires:       python3-gobject
 Requires:       polkit
+# openSUSE splits pkexec from polkit. Every administrator action uses it.
+Requires:       pkexec
 Requires:       transactional-update
 Requires:       systemd
+# usermod and gpasswd, for the lock screen.
+Requires:       shadow
 # Slowroll has no qt6qml() providers. The QML modules ship in these packages.
 Requires:       systemsettings6
 Requires:       kf6-kcmutils-imports
@@ -51,8 +60,8 @@ Recommends:     howdy
 System Settings > System Administration > Howdy.
 
 The page installs face unlock, asks which camera to use, saves a face,
-and can turn it on for the sign-in screen, the lock screen, and password
-prompts. The password stays. If the camera fails, the password is asked.
+and can turn it on for the sign-in screen, the lock screen, and sudo.
+The password stays. If the camera fails, the password is asked.
 Sign-in photos are turned off. Installing does not restart the computer.
 
 %prep
@@ -70,6 +79,7 @@ Sign-in photos are turned off. Installing does not restart the computer.
 %check
 python3 -I tests/test_howdy.py
 bash -n service/atropos-howdy-priv
+sh tests/load_page.sh
 
 %files
 %license COPYING
@@ -78,6 +88,7 @@ bash -n service/atropos-howdy-priv
 %{_libexecdir}/atropos-howdy-priv
 %dir %{_datadir}/atropos-howdy
 %{_datadir}/atropos-howdy/howdylib.py
+%{_datadir}/atropos-howdy/camera_check.py
 %{_userunitdir}/atropos-howdy.service
 # dbus-1, polkit and kf6-kcmutils own these directories on an installed
 # system. The OBS build root does not have them all, so this package

@@ -1,4 +1,33 @@
 -------------------------------------------------------------------
+Tue Dec 22 23:50:00 UTC 2026 - ahjolinna <ahjolinna@yahoo.com>
+
+- Require pkexec. openSUSE ships it apart from polkit, so every
+  administrator action failed with "No such file or directory".
+- Say in plain words when the password prompt was closed, the password
+  was refused, or pkexec is missing. The helper's own output is behind
+  "Show details", and an error is no longer shown twice.
+- Rewrite the Kernel and Snapshots pages: shorter text, the current
+  state in two columns, one button per snapshot, and a question before
+  changing the next start or cleaning up.
+- The cleanup text no longer says that snapshots are already removed.
+  transactional-update marks them, and snapper deletes them later.
+- Choosing a snapshot and cleaning up ask for the password once.
+- Text no longer runs off the right edge of the window.
+- Installing the newer kernel and cleaning up wait until a pending
+  update or snapshot change has been restarted into. The helper checks
+  this too. A cleanup that fails is no longer reported as done.
+- A long kernel installation is no longer reported as failed after 30
+  minutes. Only the helper limits how long its own reads take.
+- If the service does not answer, every tab says so in plain words. A
+  model that does not start, a health check that cannot run and an
+  interrupted answer have plain messages too.
+- A computer without /etc/crypttab is no longer told that disk unlock
+  needs an administrator. The button there, which did nothing, is gone.
+- Show the warning on the Disk unlock page. It was never visible.
+- The last tab reads Q&A, not QA.
+- Version 0.1.1. The tarball name changes when the sources change.
+
+-------------------------------------------------------------------
 Tue Dec 22 23:40:00 UTC 2026 - ahjolinna <ahjolinna@yahoo.com>
 
 - A second refresh no longer holds the service lock while answering,

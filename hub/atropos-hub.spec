@@ -2,15 +2,15 @@
 # spec file for package atropos-hub
 #
 # System Settings > System Administration > AtropOS Hub. Health, the
-# newer kernel, snapshots, disk unlock after a BIOS change, and four
-# local agents. The page is a QML KCM. atropos-hub on the session bus
+# newer kernel, snapshots, disk unlock after a BIOS change, and
+# questions to the local model. The page is a QML KCM. atropos-hub on the session bus
 # collects the report. The root helper installs the kernel, re-seals
 # the disk, lists snapshots, sets the next boot snapshot and cleans up.
 # None of those restart the computer.
 
 Name:           atropos-hub
-Version:        0.1.0
-Release:        2
+Version:        0.1.1
+Release:        1
 Summary:        System Settings page for health, the kernel, snapshots and disk unlock
 License:        GPL-2.0-or-later
 Group:          System/GUI/KDE
@@ -38,12 +38,15 @@ Requires:       python3
 Requires:       python3-dbus-python
 Requires:       python3-gobject
 Requires:       polkit
+# openSUSE splits pkexec from polkit. Every administrator action uses it.
+Requires:       pkexec
 Requires:       upower
 Requires:       transactional-update
 Requires:       sdbootutil
 Requires:       cryptsetup
 Requires:       systemd
 Requires:       snapper
+Requires:       btrfsprogs
 Requires:       util-linux
 # Slowroll has no qt6qml() providers. The QML modules ship in these packages.
 Requires:       systemsettings6
@@ -59,9 +62,9 @@ System Settings > System Administration > AtropOS Hub.
 
 Health combines the AtropOS check with battery health, when this
 computer has a battery, memory and temperatures. The newer kernel can
-be installed beside the long-term kernel. Snapshots shows which saved
-copy is in use and which one starts next, can choose the next start,
-and can clean up unused copies. Disk unlock seals the disk key to this
+be installed beside the long-term kernel. Snapshots shows which
+snapshot is in use and which one starts next, can choose the next start,
+and can clean up unused ones. Disk unlock seals the disk key to this
 boot after a BIOS, Secure Boot or boot-setting change. Q&A asks the
 local model when it is already running.
 

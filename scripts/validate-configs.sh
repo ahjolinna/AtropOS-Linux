@@ -909,6 +909,21 @@ if grep -q 'pk_backend_job_set_item_progress (job, run->item_id' "$pk" \
 else
     bad "the update sends no progress for the System updates row"
 fi
+# openSUSE ships pkexec apart from polkit. A page that runs it without
+# requiring it fails on every administrator action.
+for page in hub howdy; do
+    page_spec="$root/$page/atropos-$page.spec"
+    [[ -f $page_spec ]] || continue
+    page_version=$(sed -n 's/^Version: *//p' "$page_spec")
+    page_tar="$root/$page/atropos-$page-$page_version.tar.xz"
+    if ! page_source=$(tar xJOf "$page_tar" --wildcards '*/service/*' 2>/dev/null) || [[ -z $page_source ]]; then
+        bad "atropos-$page-$page_version.tar.xz has no readable service folder"
+    elif [[ $page_source == *'"pkexec"'* ]] && ! grep -q '^Requires: *pkexec$' "$page_spec"; then
+        bad "atropos-$page runs pkexec but does not require it"
+    else
+        ok "atropos-$page requires the pkexec it runs"
+    fi
+done
 if grep -q '/usr/libexec/atychia-as-root' "$src/atychia/atychia-0.19/src/atychiad/main.cpp" \
     && ! grep -q 'u"pkexec"' "$src/atychia/atychia-0.19/src/atychiad/main.cpp" \
     && bash -n "$root/atychia/atychia-as-root" \

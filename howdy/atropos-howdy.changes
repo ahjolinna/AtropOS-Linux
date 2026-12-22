@@ -1,4 +1,37 @@
 -------------------------------------------------------------------
+Tue Dec 22 03:10:00 UTC 2026 - ahjolinna <ahjolinna@yahoo.com>
+
+- The page opens again. It assigned a Loader's implicitHeight, which is
+  read-only, so System Settings showed "Error loading QML file". The
+  steps are now used directly, without Loaders.
+- The camera controls work. The step stopped halfway through loading,
+  so they stayed off.
+- Require pkexec. openSUSE ships it apart from polkit, and every
+  administrator action uses it. If it is missing, the page says so.
+- Choose a camera before saving a face. "Let the computer choose" did not
+  work: Howdy has no automatic choice.
+- A person with no saved face sees an empty list, not an error. The page
+  no longer asks for the password as soon as it opens.
+- The camera check works. It takes a few pictures without a window and
+  says if they are too dark.
+- One entry for each camera, with its real name, such as HP IR Camera.
+- The lock screen can use face unlock. Howdy checks that as the person,
+  so the account joins the howdy group. The page says what that means,
+  and the box is not ticked in advance.
+- The third choice says sudo in a terminal. It never covered the password
+  windows of apps.
+- Face unlock can always be turned off, also when one of the sign-in
+  programs is not installed.
+- Installing waits until a pending update has been restarted into, and a
+  long installation is no longer reported as failed.
+- Howdy's messages, a refused password and an unanswered request are
+  explained in plain words.
+- The package check opens the page, so an error like the one above stops
+  the build.
+- The package test also passes on a computer that has Howdy installed.
+- Version 0.1.2.
+
+-------------------------------------------------------------------
 Tue Dec 22 02:05:25 UTC 2026 - ahjolinna <ahjolinna@yahoo.com>
 
 - Version 0.1.1. The tarball is atropos-howdy-0.1.1.tar.xz. Its name
