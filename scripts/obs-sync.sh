@@ -36,6 +36,8 @@ assistant                     home:ahjolinna        assistant
 atychia                       home:ahjolinna        atychia
 check                         home:ahjolinna        atropos-check
 grub                          home:ahjolinna        grub
+howdy                         home:ahjolinna        atropos-howdy
+hub                           home:ahjolinna        atropos-hub
 installer                     home:ahjolinna:images agama-installer-AtropOS
 nvidia                        home:ahjolinna        atropos-nvidia
 otium                         home:ahjolinna        otium
