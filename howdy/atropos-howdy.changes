@@ -1,0 +1,17 @@
+-------------------------------------------------------------------
+Tue Dec 22 01:26:11 UTC 2026 - ahjolinna <ahjolinna@yahoo.com>
+
+- AtropOS Howdy, in System Settings > System Administration. The page
+  installs face unlock, chooses a camera, saves a face, and turns it on
+  for the sign-in screen, the lock screen, and password prompts. The
+  password stays. Sign-in photos are turned off. Installing does not
+  restart the computer. Howdy is recommended, not required.
+- The sign-in screen is Plasma Login Manager. Face unlock is added only
+  to that password step. The greeter window's own startup is left alone,
+  and a failed camera still asks for the password.
+- If face unlock is already installed, the page says so and does not
+  install it again. A failed step always leaves a message, including
+  when a check or the installer prints nothing.
+- Help buttons explain the camera, how strict it is, how long it waits,
+  and where face unlock is used.
+- Release 1.
