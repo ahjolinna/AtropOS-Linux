@@ -45,6 +45,8 @@ BuildRequires:  kf6-kirigami-imports
 BuildRequires:  kirigami-addons6
 BuildRequires:  qt6-declarative-imports
 BuildRequires:  qt6-declarative-tools
+# The window tests measure text. A build has no font of its own.
+BuildRequires:  google-noto-sans-fonts
 Requires:       python3
 Requires:       python3-dbus-python
 Requires:       python3-gobject
