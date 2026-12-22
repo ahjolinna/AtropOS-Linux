@@ -1,14 +1,14 @@
 #
 # spec file for package atropos-howdy
 #
-# System Settings > System Administration > Howdy. The page installs
-# Howdy, picks a camera, saves a face, and turns face unlock on for
-# sign-in. The password is not removed. None of this restarts the
-# computer by itself.
+# System Settings > System Administration > Face Unlock. The page installs
+# Howdy, saves a face, and turns face unlock on once Howdy has recognised
+# it. The password is not removed. None of this restarts the computer by
+# itself.
 #
 
 Name:           atropos-howdy
-Version:        0.1.2
+Version:        0.2.0
 Release:        1
 Summary:        System Settings page to set up face unlock
 License:        GPL-2.0-or-later
@@ -30,11 +30,12 @@ BuildRequires:  cmake(Qt6Core)
 BuildRequires:  cmake(Qt6DBus)
 BuildRequires:  cmake(Qt6Qml)
 BuildRequires:  cmake(Qt6Quick)
-# %%check runs the helper tests. They do not need D-Bus or Howdy.
+# %%check runs the tests of the helper and the service. They do not need D-Bus or Howdy.
 BuildRequires:  python3
 # %%check also opens the page itself, off screen.
 BuildRequires:  kf6-kcmutils-imports
 BuildRequires:  kf6-kirigami-imports
+BuildRequires:  kirigami-addons6
 BuildRequires:  qt6-declarative-imports
 BuildRequires:  qt6-declarative-tools
 Requires:       python3
@@ -48,21 +49,25 @@ Requires:       systemd
 # usermod and gpasswd, for the lock screen.
 Requires:       shadow
 # Slowroll has no qt6qml() providers. The QML modules ship in these packages.
+# The restart prompt, org.kde.LogoutPrompt.
+Requires:       plasma6-workspace
 Requires:       systemsettings6
 Requires:       kf6-kcmutils-imports
 Requires:       kf6-kirigami-imports
+Requires:       kirigami-addons6
 Requires:       qt6-declarative-imports
 # Howdy itself may be missing from the repositories. The page shows that
 # error. It is not pulled in by a pattern.
 Recommends:     howdy
 
 %description
-System Settings > System Administration > Howdy.
+System Settings > System Administration > Face Unlock.
 
-The page installs face unlock, asks which camera to use, saves a face,
-and can turn it on for the sign-in screen, the lock screen, and sudo.
-The password stays. If the camera fails, the password is asked.
-Sign-in photos are turned off. Installing does not restart the computer.
+Look at the camera instead of typing the password, on the sign-in screen,
+the lock screen, or for sudo in a terminal. The page installs Howdy, saves
+a face and checks that the camera recognises it. Only then is face unlock
+turned on. The password always keeps working. Installing does not restart
+the computer.
 
 %prep
 %setup -q
@@ -78,7 +83,10 @@ Sign-in photos are turned off. Installing does not restart the computer.
 
 %check
 python3 -I tests/test_howdy.py
-bash -n service/atropos-howdy-priv
+# A syntax check that leaves no __pycache__ behind.
+for script in service/atropos-howdy service/atropos-howdy-priv service/camera_check.py; do
+    python3 -I -c 'import sys; compile(open(sys.argv[1], encoding="utf-8").read(), sys.argv[1], "exec")' "$script"
+done
 sh tests/load_page.sh
 
 %files

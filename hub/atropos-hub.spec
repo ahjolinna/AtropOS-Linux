@@ -1,17 +1,17 @@
 #
 # spec file for package atropos-hub
 #
-# System Settings > System Administration > AtropOS Hub. Health, the
-# newer kernel, snapshots, disk unlock after a BIOS change, and
-# questions to the local model. The page is a QML KCM. atropos-hub on the session bus
-# collects the report. The root helper installs the kernel, re-seals
-# the disk, lists snapshots, sets the next boot snapshot and cleans up.
-# None of those restart the computer.
+# System Settings > System Administration > AtropOS Hub. Health, going
+# back to an earlier version of the system, automatic disk unlock, the
+# newer kernel, and questions to the local assistant. The page is a QML
+# KCM. atropos-hub on the session bus collects the report. The root
+# helper installs the kernel, re-seals the disk, lists snapshots, sets
+# the next one and cleans up. None of those restart the computer.
 
 Name:           atropos-hub
-Version:        0.1.1
+Version:        0.2.0
 Release:        1
-Summary:        System Settings page for health, the kernel, snapshots and disk unlock
+Summary:        System Settings page for health, undoing updates and disk unlock
 License:        GPL-2.0-or-later
 Group:          System/GUI/KDE
 URL:            https://github.com/ahjolinna/AtropOS-Linux
@@ -31,8 +31,14 @@ BuildRequires:  cmake(Qt6Core)
 BuildRequires:  cmake(Qt6DBus)
 BuildRequires:  cmake(Qt6Qml)
 BuildRequires:  cmake(Qt6Quick)
-# %%check runs the helper tests. They do not need D-Bus or a display.
+# %%check runs the helper and service tests. They do not need D-Bus.
 BuildRequires:  python3
+# %%check also opens the page itself, off screen.
+BuildRequires:  kf6-kcmutils-imports
+BuildRequires:  kf6-kirigami-imports
+BuildRequires:  kirigami-addons6
+BuildRequires:  qt6-declarative-imports
+BuildRequires:  qt6-declarative-tools
 Requires:       atropos-check
 Requires:       python3
 Requires:       python3-dbus-python
@@ -48,29 +54,32 @@ Requires:       systemd
 Requires:       snapper
 Requires:       btrfsprogs
 Requires:       util-linux
+# findmnt, on openSUSE.
+Requires:       util-linux-systemd
+# The restart prompt, org.kde.LogoutPrompt.
+Requires:       plasma6-workspace
 # Slowroll has no qt6qml() providers. The QML modules ship in these packages.
 Requires:       systemsettings6
 Requires:       kf6-kcmutils-imports
 Requires:       kf6-kirigami-imports
+Requires:       kirigami-addons6
 Requires:       qt6-declarative-imports
-# The questions use the local model when it is already running. The page
-# works without it.
+# Ask uses its model and its web search. The other tabs work without it.
 Recommends:     plasma6-applet-atropos-assistant
 
 %description
 System Settings > System Administration > AtropOS Hub.
 
-Health combines the AtropOS check with battery health, when this
-computer has a battery, memory and temperatures. The newer kernel can
-be installed beside the long-term kernel. Snapshots shows which
-snapshot is in use and which one starts next, can choose the next start,
-and can clean up unused ones. Disk unlock seals the disk key to this
-boot after a BIOS, Secure Boot or boot-setting change. Q&A asks the
-local model when it is already running.
+Health says whether something needs attention, and shows the battery,
+disk space, memory and temperatures. Undo an update goes back to an
+earlier version of the system and removes old ones. Disk password turns
+automatic disk unlock back on after a BIOS, Secure Boot or startup
+setting change. Hardware can install the newer kernel beside the
+long-term kernel, for hardware that does not work yet. Ask answers
+questions with the local assistant and a web search.
 
-Opening the page does not ask for a password, start the model, or
-change the computer. Installing the kernel, choosing the next snapshot
-and cleaning up do not restart it.
+Opening the page does not ask for a password, start the assistant, or
+change the computer. Nothing restarts it without asking.
 
 %prep
 %setup -q
@@ -87,6 +96,7 @@ and cleaning up do not restart it.
 %check
 python3 -I tests/test_hub.py
 bash -n service/atropos-hub-priv
+sh tests/load_page.sh
 
 %files
 %license COPYING

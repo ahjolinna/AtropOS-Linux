@@ -1,4 +1,37 @@
 -------------------------------------------------------------------
+Tue Dec 22 03:15:00 UTC 2026 - ahjolinna <ahjolinna@yahoo.com>
+
+- The page is now called Face Unlock, and it is new. It shows one step at
+  a time: install, restart, set up, and then your settings. After the
+  restart it continues where it was.
+- Set up is one button and one password. The page checks the camera, saves
+  your face and checks that Howdy recognises you. Only then does it turn
+  face unlock on. If a step fails, everything is put back as it was.
+- You choose where to use your face. Nothing is ticked in advance.
+- The page shows what is happening, such as when to look at the camera, and
+  says in plain words what went wrong.
+- Seeing your saved faces needs no password. Every change still does.
+- Test my face checks if the camera recognises you, not only if the picture
+  is bright enough.
+- A new face that the camera does not recognise is not kept.
+- Removing the last face also turns face unlock off, unless someone else on
+  this computer still uses it.
+- Turning off goes through every screen, also if one of them fails.
+- Nothing is changed while a system update runs or waits for a restart,
+  because it would be lost. Turning off always works.
+- Stopping halfway, for example by signing out, leaves nothing half done.
+- A camera set by hand as /dev/video2 is recognised in the list.
+- The camera check uses Howdy's exposure setting.
+- Only Howdy 3 is supported. The leftovers for older versions are gone.
+- The lock screen is each person's own choice. Setting up a second person
+  no longer turns it off for the first, and the page says which places
+  are shared.
+- A restart button opens the restart prompt of Plasma. Require
+  plasma6-workspace, which has it.
+- Require kirigami-addons6, for the look of the page.
+- Version 0.2.0.
+
+-------------------------------------------------------------------
 Tue Dec 22 03:10:00 UTC 2026 - ahjolinna <ahjolinna@yahoo.com>
 
 - The page opens again. It assigned a Loader's implicitHeight, which is

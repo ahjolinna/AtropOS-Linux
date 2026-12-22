@@ -1,4 +1,37 @@
 -------------------------------------------------------------------
+Tue Dec 22 23:55:00 UTC 2026 - ahjolinna <ahjolinna@yahoo.com>
+
+- New page for people who do not know the technical words. The tabs are
+  Health, Undo an update, Disk password, Hardware and Ask. One card on
+  each says what is going on and what to do.
+- Health shows free disk space and warns when the disk is almost full.
+  A full check stays for 30 minutes instead of being replaced after 15
+  seconds, and is dropped when something here changes the system. A
+  check without any result is no longer shown as "no problems".
+- Nothing is called missing or off before it has been read.
+- A restart button opens the restart prompt of Plasma. Require
+  plasma6-workspace, which has it.
+- Installing the newer kernel is refused when another version was chosen
+  for the next start, because it would undo that choice.
+- Automatic disk unlock: a refused recovery PIN has its own message, and
+  "Done" is only said when the new seal fits this start. A new recovery
+  key or PIN from sdbootutil is always shown in full. A wrong passphrase
+  can no longer be accepted because a token opened the disk.
+- A disk that also asks for a PIN at every start is no longer changed
+  with the passphrase. That removed automatic unlock and then failed.
+- If automatic unlock was removed and could not be set up again, the page
+  says how to finish it.
+- Answers end with the list of web pages they are based on.
+- Require util-linux-systemd, which has findmnt.
+- Turning on the assistant no longer fails when the model needs more
+  than 40 seconds to load.
+- A slow reading no longer replaces a newer one, and a job that breaks
+  no longer leaves every button off.
+- The password prompts use the same words as the page.
+- Require kirigami-addons6. The build opens the page off screen.
+- Version 0.2.0.
+
+-------------------------------------------------------------------
 Tue Dec 22 23:50:00 UTC 2026 - ahjolinna <ahjolinna@yahoo.com>
 
 - Require pkexec. openSUSE ships it apart from polkit, so every
