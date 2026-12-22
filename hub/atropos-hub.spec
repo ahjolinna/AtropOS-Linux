@@ -10,7 +10,7 @@
 
 Name:           atropos-hub
 Version:        0.1.0
-Release:        1
+Release:        2
 Summary:        System Settings page for health, the kernel, snapshots and disk unlock
 License:        GPL-2.0-or-later
 Group:          System/GUI/KDE
@@ -62,8 +62,8 @@ computer has a battery, memory and temperatures. The newer kernel can
 be installed beside the long-term kernel. Snapshots shows which saved
 copy is in use and which one starts next, can choose the next start,
 and can clean up unused copies. Disk unlock seals the disk key to this
-boot after a BIOS, Secure Boot or boot-setting change. Assistant, Q&A,
-Explain and Write ask the local model when it is already running.
+boot after a BIOS, Secure Boot or boot-setting change. Q&A asks the
+local model when it is already running.
 
 Opening the page does not ask for a password, start the model, or
 change the computer. Installing the kernel, choosing the next snapshot

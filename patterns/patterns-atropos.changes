@@ -1,4 +1,11 @@
 -------------------------------------------------------------------
+Tue Dec 22 23:40:00 UTC 2026 - ahjolinna <ahjolinna@yahoo.com>
+
+- Allow nvidia-open-driver-G07-signed-kmp-default beside the longterm
+  module, so the newer kernel can get its NVIDIA driver.
+- Release 50.
+
+-------------------------------------------------------------------
 Tue Dec 22 21:00:00 UTC 2026 - ahjolinna <ahjolinna@yahoo.com>
 
 - Require atropos-hub (System Settings > System Administration >

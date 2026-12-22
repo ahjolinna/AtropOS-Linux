@@ -1,4 +1,19 @@
 -------------------------------------------------------------------
+Tue Dec 22 23:40:00 UTC 2026 - ahjolinna <ahjolinna@yahoo.com>
+
+- A second refresh no longer holds the service lock while answering,
+  which froze every button with "Did not receive a reply".
+- The Kernel page says kernel-default is not the long-term kernel: newer
+  features, and it can regress. The button stays off when that kernel
+  is already installed or running. An NVIDIA system also installs
+  nvidia-open-driver-G07-signed-kmp-default with it.
+- Snapshots no longer stretch a gap between the badges and the list.
+  Disk unlock offers "I don't have the recovery PIN" and asks for the
+  disk passphrase and a new PIN. The stray "More tools will be added
+  here" line is gone. Q&A stays; Assistant, Explain and Write do not.
+- Release 2.
+
+-------------------------------------------------------------------
 Tue Dec 22 21:00:00 UTC 2026 - ahjolinna <ahjolinna@yahoo.com>
 
 - AtropOS Hub, in System Settings > System Administration. Health

@@ -24,7 +24,7 @@
 
 Name:           patterns-atropos
 Version:        0.4.0
-Release:        49
+Release:        50
 Summary:        Patterns for AtropOS
 License:        MIT
 Group:          Metapackages
@@ -609,8 +609,9 @@ Requires:       nvidia-compute-utils-G07
 # systems have them.
 Requires:       libnvidia-egl-wayland21
 Requires:       libnvidia-egl-wayland1
-# Keep a supplemented solve on the open longterm module.
-Conflicts:      nvidia-open-driver-G07-signed-kmp-default
+# kernel-default needs its own open module. The Hub installs
+# nvidia-open-driver-G07-signed-kmp-default beside it. The longterm
+# module stays required above. CUDA and the G06 driver stay out.
 Conflicts:      nvidia-open-driver-G07-signed-cuda-kmp-default
 Conflicts:      nvidia-open-driver-G07-signed-cuda-kmp-longterm
 Conflicts:      nvidia-open-driver-G06-signed-kmp-meta
