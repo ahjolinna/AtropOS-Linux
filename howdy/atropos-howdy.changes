@@ -1,4 +1,49 @@
 -------------------------------------------------------------------
+Tue Dec 22 15:25:00 UTC 2026 - ahjolinna <ahjolinna@yahoo.com>
+
+- You see yourself before your face is saved. The page shows the live
+  picture of the camera that Howdy will use, with an outline and short
+  advice, such as to come closer. You press "Save my face" when it looks
+  right. The picture is not stored, and the camera is let go when the
+  window closes.
+- Saving a face takes three looks, straight ahead and a little to each
+  side, so that you are recognised more often.
+- If it does not work, you see why and can try again in the same window,
+  without typing the password again. Nothing is changed until it works.
+- The page is shorter: your status, where to use your face, your saved
+  faces, and Advanced.
+- The lock screen is ticked in advance, because it is only for you. The
+  sign-in screen is not, because it is shared by everyone. After the set-up
+  they are switches that save at once.
+- The choice for sudo is now under Advanced, says what it does, and is off
+  unless you turn it on. Set-up never turns it on.
+- Changing to another camera first tries the faces you already have. New
+  looks are only needed when it does not recognise you.
+- "Add another look" is for your own face, for example with glasses.
+- If you used 0.2.0: your faces and choices stay. If sudo was on, it stays
+  on, and you can turn it off under Advanced.
+- If you used 0.2.0: the lock screen no longer needs the howdy group, which
+  let you read the faces of everybody on the computer. You get to read only
+  your own. This changes the next time you save a change on the page. The
+  lock screen then works without a restart.
+- Every change asks for an administrator password, each time. Removing your
+  own face and testing it are the exceptions.
+- Turning off also works when a set-up was left halfway.
+- On a shared computer, nobody can block turning off for the others, a
+  change no longer undoes what someone else just changed, and the saved face
+  of an account goes away when the account is deleted.
+- The page works with the keyboard alone: Enter presses every button, and
+  what is hidden can no longer be pressed. Screen readers hear each step.
+- Large text, small windows and long translations fit.
+- When an update changes the packaged sign-in files, the next change on the
+  page starts from the new ones.
+- A full disk, a crash or a damaged face file no longer leaves things half
+  done without a word, and the camera never stays on behind the page.
+- Uninstalling turns face unlock off first. The saved faces stay.
+- Require acl, for the access to your own face.
+- Version 0.3.0.
+
+-------------------------------------------------------------------
 Tue Dec 22 03:15:00 UTC 2026 - ahjolinna <ahjolinna@yahoo.com>
 
 - The page is now called Face Unlock, and it is new. It shows one step at

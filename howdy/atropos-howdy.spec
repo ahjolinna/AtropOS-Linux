@@ -2,13 +2,13 @@
 # spec file for package atropos-howdy
 #
 # System Settings > System Administration > Face Unlock. The page installs
-# Howdy, saves a face, and turns face unlock on once Howdy has recognised
-# it. The password is not removed. None of this restarts the computer by
-# itself.
+# Howdy, shows the person in the camera, saves their face, and turns face
+# unlock on once Howdy has recognised it. The password is not removed.
+# None of this restarts the computer by itself.
 #
 
 Name:           atropos-howdy
-Version:        0.2.0
+Version:        0.3.0
 Release:        1
 Summary:        System Settings page to set up face unlock
 License:        GPL-2.0-or-later
@@ -30,9 +30,16 @@ BuildRequires:  cmake(Qt6Core)
 BuildRequires:  cmake(Qt6DBus)
 BuildRequires:  cmake(Qt6Qml)
 BuildRequires:  cmake(Qt6Quick)
-# %%check runs the tests of the helper and the service. They do not need D-Bus or Howdy.
+# %%check runs the tests of the helper, the service and the preview program.
+# They need no Howdy, no camera and no root.
 BuildRequires:  python3
-# %%check also opens the page itself, off screen.
+BuildRequires:  python3-dbus-python
+BuildRequires:  python3-gobject
+# The service is tested on a bus of its own, and the helper with the real
+# setfacl. Without these the tests are skipped.
+BuildRequires:  acl
+BuildRequires:  dbus-1-daemon
+# %%check also opens the page itself, off screen, with a stand-in camera.
 BuildRequires:  kf6-kcmutils-imports
 BuildRequires:  kf6-kirigami-imports
 BuildRequires:  kirigami-addons6
@@ -46,7 +53,10 @@ Requires:       polkit
 Requires:       pkexec
 Requires:       transactional-update
 Requires:       systemd
-# usermod and gpasswd, for the lock screen.
+# setfacl. The lock screen runs as the person, who gets to read their own
+# saved face and nobody else's.
+Requires:       acl
+# gpasswd, to take people out of the howdy group that 0.2.0 used.
 Requires:       shadow
 # Slowroll has no qt6qml() providers. The QML modules ship in these packages.
 # The restart prompt, org.kde.LogoutPrompt.
@@ -57,17 +67,23 @@ Requires:       kf6-kirigami-imports
 Requires:       kirigami-addons6
 Requires:       qt6-declarative-imports
 # Howdy itself may be missing from the repositories. The page shows that
-# error. It is not pulled in by a pattern.
+# error, and offers to install it. The preview uses Howdy's own camera and
+# face detection code, with the Python modules that Howdy requires.
 Recommends:     howdy
 
 %description
 System Settings > System Administration > Face Unlock.
 
-Look at the camera instead of typing the password, on the sign-in screen,
-the lock screen, or for sudo in a terminal. The page installs Howdy, saves
-a face and checks that the camera recognises it. Only then is face unlock
-turned on. The password always keeps working. Installing does not restart
-the computer.
+Unlock the screen by looking at the camera instead of typing the password.
+It works for the lock screen and, if you choose it, for the sign-in screen.
+
+The page installs Howdy and shows you in the camera, so that you can see if
+you are in the right place. Then it saves your face and checks that the
+camera recognises you. Only after that is face unlock turned on. The
+password always keeps working. Installing does not restart the computer.
+
+A photo of you, or someone who looks like you, may get in. An infrared
+camera makes this harder, not impossible.
 
 %prep
 %setup -q
@@ -75,28 +91,35 @@ the computer.
 # of the worker clock. The tarball is stamped at the epoch, so nothing is.
 
 %build
-%cmake_kf6
+%cmake_kf6 -DHOWDY_TESTS=ON
 %kf6_build
 
 %install
 %kf6_install
 
 %check
-python3 -I tests/test_howdy.py
-# A syntax check that leaves no __pycache__ behind.
-for script in service/atropos-howdy service/atropos-howdy-priv service/camera_check.py; do
-    python3 -I -c 'import sys; compile(open(sys.argv[1], encoding="utf-8").read(), sys.argv[1], "exec")' "$script"
-done
-sh tests/load_page.sh
+# Every test in tests/. Leaves no __pycache__ behind.
+sh tests/run_all.sh
+# The picture item, and the finished plugin as System Settings opens it. Its
+# calls are only checked where there is a session bus.
+dbus-run-session -- ctest --test-dir build --output-on-failure
+
+%preun
+# Without the page nobody could turn face unlock off any more. The saved
+# faces stay. The helper wants a person, and this change is for everyone.
+if [ $1 -eq 0 ]; then
+    PKEXEC_UID=$(id -u nobody) %{_libexecdir}/atropos-howdy-priv off || :
+fi
 
 %files
 %license COPYING
 %doc README.md
 %{_bindir}/atropos-howdy
+%{_libexecdir}/atropos-howdy-preview
 %{_libexecdir}/atropos-howdy-priv
 %dir %{_datadir}/atropos-howdy
 %{_datadir}/atropos-howdy/howdylib.py
-%{_datadir}/atropos-howdy/camera_check.py
+%{_datadir}/atropos-howdy/howdypam.py
 %{_userunitdir}/atropos-howdy.service
 # dbus-1, polkit and kf6-kcmutils own these directories on an installed
 # system. The OBS build root does not have them all, so this package
@@ -107,6 +130,11 @@ sh tests/load_page.sh
 %dir %{_datadir}/polkit-1
 %dir %{_datadir}/polkit-1/actions
 %{_datadir}/polkit-1/actions/org.atropos.howdy.policy
+# userdel runs this: a deleted account's saved face goes with it. shadow
+# only looks in /etc.
+%dir %{_sysconfdir}/shadow-maint
+%dir %{_sysconfdir}/shadow-maint/userdel-post.d
+%config(noreplace) %{_sysconfdir}/shadow-maint/userdel-post.d/atropos-howdy
 # Generated by kcmutils_add_qml_kcm, as for every KCM: kcmshell6 and
 # KRunner open the page through it. It has NoDisplay=true.
 %{_kf6_applicationsdir}/kcm_atroposhowdy.desktop

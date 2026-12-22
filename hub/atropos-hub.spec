@@ -9,7 +9,7 @@
 # the next one and cleans up. None of those restart the computer.
 
 Name:           atropos-hub
-Version:        0.2.0
+Version:        0.2.1
 Release:        1
 Summary:        System Settings page for health, undoing updates and disk unlock
 License:        GPL-2.0-or-later

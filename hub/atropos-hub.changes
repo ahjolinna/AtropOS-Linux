@@ -1,4 +1,10 @@
 -------------------------------------------------------------------
+Wed Dec 23 00:30:00 UTC 2026 - ahjolinna <ahjolinna@yahoo.com>
+
+- Enter presses the button that has the keyboard focus, also in the
+  tabs, the rows and the questions. Before, only Space did.
+
+-------------------------------------------------------------------
 Tue Dec 22 23:55:00 UTC 2026 - ahjolinna <ahjolinna@yahoo.com>
 
 - New page for people who do not know the technical words. The tabs are
