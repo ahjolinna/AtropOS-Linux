@@ -8,12 +8,12 @@
 # commit 8b43440. See upstream/UPSTREAM.md.
 #
 # The tarball is vole/src packed as atropos-vole-%%{version}:
-#   tar -C vole -cJf vole/atropos-vole-0.1.0.tar.xz --sort=name \
-#       --mtime=@0 --owner=0 --group=0 --transform 's,^src,atropos-vole-0.1.0,' src
+#   tar -C vole -cJf vole/atropos-vole-0.1.1.tar.xz --sort=name \
+#       --mtime=@0 --owner=0 --group=0 --transform 's,^src,atropos-vole-0.1.1,' src
 
 Name:           atropos-vole
-Version:        0.1.0
-Release:        2
+Version:        0.1.1
+Release:        1
 Summary:        Endgame Gear mouse battery and settings for Plasma
 License:        GPL-2.0-or-later AND MIT
 Group:          Hardware/Other
@@ -39,8 +39,9 @@ BuildRequires:  cmake(Qt6Test)
 BuildRequires:  pkgconfig(hidapi-hidraw)
 BuildRequires:  pkgconfig(libudev)
 # %%check: servicetest runs voled on its own session bus, and kcmtest loads
-# the page's QML offscreen.
+# the page's QML offscreen on another; dbus-run-session is in dbus-1-daemon.
 BuildRequires:  dbus-1
+BuildRequires:  dbus-1-daemon
 BuildRequires:  kf6-kcmutils-imports
 BuildRequires:  kf6-kirigami-imports
 BuildRequires:  kf6-qqc2-desktop-style
@@ -94,8 +95,11 @@ appears, and it exits when they are gone.
 %kf6_install
 
 %check
-# The battery and notification rules, the settings model, voled's D-Bus
-# interface without a device, and the page's QML. A failure stops the build.
+# The battery and notification rules and voled's other decisions, the
+# settings model, the firmware checks and their plain texts, the device
+# worker and voled's D-Bus interface on a stand-in hidapi (no test opens a
+# real device), and the page against a stand-in voled, each on a private
+# bus. About two and a half minutes; a failure stops the build.
 cd build
 ctest --output-on-failure
 

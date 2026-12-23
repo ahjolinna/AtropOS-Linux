@@ -1,4 +1,45 @@
 -------------------------------------------------------------------
+Wed Dec 23 12:05:00 UTC 2026 - ahjolinna <ahjolinna@yahoo.com>
+
+- The firmware dialog works again. In 0.1.0 it read voled's answers
+  as empty, so it never named the updater's mouse and asked every
+  model for the extra confirmation.
+- The page's dialogs open inside the window. While a mouse was
+  connected they opened below it, out of sight.
+- A firmware write is never cut short: the page waits for voled
+  however long the write takes, voled finishes a running write
+  before it stops (systemd waits up to 3 minutes), and only one
+  firmware check or update runs at a time.
+- Check and Update need the mouse on its cable, or in its
+  bootloader, at that moment. A check that passed is dropped when the
+  mouse is unplugged or moved to the dongle.
+- Every open settings page says when an update is running, instead
+  of "No mouse connected". A mouse waiting in its bootloader is shown
+  even with the dongle plugged in, and Update Firmware can be reached
+  from the keyboard.
+- The flasher's messages are in plain words. The original lines go to
+  the journal. After an update the page says whether the closing
+  factory reset went through.
+- voled refuses a firmware file over 16 MiB, a firmware file it cannot
+  read within fixed limits, Re-pair on the cable, and an update for
+  another model than the one on the cable. None of these reach the
+  mouse.
+- Another local account can no longer lock the person at the computer
+  out: voled counts calls by user, and a firmware call holds its place
+  only after polkit allowed it. voled asks polkit for 2.5 minutes at
+  most, before the page gives up.
+- The settings page no longer crashes when Update is pressed during
+  Apply, or when the mouse is unplugged during Apply. A button table
+  that a failed Apply did not write stays marked as changed, and the
+  lift-off distance keeps its scale after such a failure.
+- When the cable replaces the dongle, the battery widget keeps the
+  mouse's last radio level instead of showing the cable's byte.
+- Tests no longer open a real device or use the desktop's buses: the
+  device tests use a stand-in hidapi, and voled --session opens
+  nothing.
+- Release 1. The repository already has 0.1.0-2.1.
+
+-------------------------------------------------------------------
 Wed Dec 09 23:50:15 UTC 2026 - ahjolinna <ahjolinna@yahoo.com>
 
 - System Settings can update the mouse firmware from the updater
