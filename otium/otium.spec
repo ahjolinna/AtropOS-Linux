@@ -6,13 +6,13 @@
 # (https://github.com/slgobinath/safeeyes); no Safe Eyes code.
 #
 # The tarball is otium/src packed as otium-%%{version}:
-#   tar -C otium -cJf otium/otium-0.1.0.tar.xz --sort=name \
+#   tar -C otium -cJf otium/otium-0.2.0.tar.xz --sort=name \
 #       --mtime=@0 --owner=0 --group=0 --numeric-owner \
-#       --transform 's,^src,otium-0.1.0,' src
+#       --transform 's,^src,otium-0.2.0,' src
 
 Name:           otium
-Version:        0.1.0
-Release:        4
+Version:        0.2.0
+Release:        1
 Summary:        Break reminders for Plasma on Wayland
 License:        GPL-2.0-or-later
 Group:          System/GUI/KDE
@@ -37,16 +37,25 @@ BuildRequires:  cmake(LayerShellQt)
 BuildRequires:  cmake(Qt6Core)
 BuildRequires:  cmake(Qt6DBus)
 BuildRequires:  cmake(Qt6Gui)
+# widgettest records the network requests of the widget's QML.
+BuildRequires:  cmake(Qt6Network)
 BuildRequires:  cmake(Qt6Qml)
 BuildRequires:  cmake(Qt6Quick)
 BuildRequires:  cmake(Qt6QuickControls2)
 BuildRequires:  cmake(Qt6Test)
-# %%check renders the break screen and the settings page offscreen, and
-# runs otiumd on a session bus of its own (dbus-run-session).
+# %%check renders the break screen, the settings page and the widget's
+# popup offscreen, and runs otiumd on a session bus of its own
+# (dbus-run-session).
 BuildRequires:  dbus-1-daemon
 BuildRequires:  kf6-kcmutils-imports
 BuildRequires:  kf6-kirigami-imports
 BuildRequires:  kf6-qqc2-desktop-style
+# The widget's QML modules (org.kde.plasma.components, .extras, .core),
+# for widgettest. Build only; installed systems get it through Requires.
+BuildRequires:  libplasma6-components
+# soundtest checks that every sound otium.notifyrc names is in Ocean,
+# Plasma's default sound theme; without it the test is skipped.
+BuildRequires:  ocean-sound-theme6
 BuildRequires:  qqc2-breeze-style6
 BuildRequires:  qt6-declarative-imports
 Requires:       hicolor-icon-theme
@@ -60,7 +69,9 @@ Requires:       kf6-kidletime-plugins
 # otiumd is a QGuiApplication: the Breeze Qt Quick style needs no
 # QApplication, org.kde.desktop does.
 Requires:       qqc2-breeze-style6
-# Slowroll has no qt6qml() providers. The QML modules ship in these packages.
+# rpm adds qt6qmlimport() Requires for the widget's QML files, but not for
+# the QML compiled into otiumd and kcm_otium.so. These packages ship the
+# modules that QML imports.
 Requires:       kf6-kcmutils-imports
 Requires:       kf6-kirigami-imports
 Requires:       libplasma6-components
@@ -76,15 +87,23 @@ before, with Skip and Postpone when they are allowed.
 The breaks wait while you are away, the screen is locked or the computer
 sleeps, and time away as long as a break counts as one. They also wait,
 keeping the time left, while a game is running or a film or show is
-playing. A break that falls due during a fullscreen window, while a
-listed app is active, or in Do Not Disturb mode, is skipped. While a
-break is on screen, sleep and screen locking stay off.
+playing. For games and for films you can choose whether Resume may bring
+breaks back while they go on; by default it cannot. A video in a web
+browser counts as a film only while its window is fullscreen or in
+front. A break that falls due during a fullscreen window, while a listed
+app is in front, or in Do Not Disturb mode, is not shown. While a break
+is on screen, sleep and screen locking stay off.
+
+After a long break the screen locks, when automatic screen locking is
+on; this can be turned off. Holding Esc for 5 seconds ends any break,
+strict ones too.
 
 The system tray widget shows the time to the next break, takes one now
 (or on a middle-click), or pauses reminders for a while. System Settings
 > Workspace > Breaks sets the intervals, how strict breaks are, the apps
-that hold breaks off, and the exercises. The otium command does the same
-from a terminal: otium --status, --take-break, --pause, --disable.
+during which no breaks are shown, and the exercises. The otium command
+does the same from a terminal: otium --status, --take-break, --pause,
+--disable.
 
 Wayland only: the break screen is a layer-shell surface above panels and
 fullscreen windows.
@@ -109,9 +128,10 @@ mkdir -p %{buildroot}%{_userunitdir}/graphical-session.target.wants
 ln -s ../otium.service %{buildroot}%{_userunitdir}/graphical-session.target.wants/otium.service
 
 %check
-# The schedule on a fake clock; the break screen and settings page
-# rendered offscreen, where a QML warning fails; and otiumd --offscreen
-# driven by the otium command. A failure stops the build.
+# The schedule on a fake clock; the break screen, settings page and
+# widget rendered offscreen, where a QML warning fails; otiumd --offscreen
+# driven by the otium command; and the notification sounds. A failure
+# stops the build.
 cd build
 ctest --output-on-failure
 

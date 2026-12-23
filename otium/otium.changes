@@ -1,4 +1,60 @@
 -------------------------------------------------------------------
+Wed Dec 23 01:50:17 UTC 2026 - ahjolinna <ahjolinna@yahoo.com>
+
+- Update to 0.2.0.
+- "Lock the screen after a long break" no longer locks when automatic
+  screen locking is off in System Settings > Screen Locking. The
+  settings page then says so under the option.
+- Holding Esc for 5 seconds ends any break, also a strict one or one
+  past the skip limit. The break screen says how, on every monitor. A
+  break ended this way counts as skipped and never locks the screen.
+- A game or a film now pauses breaks fully by default: Resume does not
+  bring breaks back while it goes on, and neither does a pause that
+  runs out. A new option under each, "Let Resume bring breaks back
+  during a game" and "... during a film or show", gives the old way
+  back. Take a Break Now works in both. After Resume during a game or
+  a film, a fullscreen window still keeps break screens away.
+- A video in a web browser counts as a film only while it is
+  fullscreen, or while its tab is in front. A video in a background
+  tab no longer pauses breaks. A song file in a video player does not
+  count either.
+- When the break screen cannot be shown, no empty screen covers the
+  desktop any more. The break is dropped and the countdown starts over.
+- A game or a film that starts during a pause holds breaks back when
+  the pause ends. Time away (the screen locked, the computer idle or
+  asleep) that starts during a pause or a break now counts, and otiumd
+  knows at start when the screen is already locked. Time away that
+  counts as a break also resets the skip limit.
+- Sleep and screen locking are no longer kept off until logout when
+  Plasma answers a break's request late.
+- Stopping otiumd (logout, systemctl --user stop) now cleans up, and a
+  second otiumd exits quietly instead of failing.
+- App names and exercises are shown as plain text everywhere. Odd
+  characters in app names no longer reach the terminal, and an app's
+  name can no longer make otiumd read files outside the app folders.
+- Asking whether GameMode runs or Do Not Disturb is on no longer
+  starts those services.
+- The pre-break notice shows the time really left, and goes away when
+  its buttons no longer work (a skip from the widget, time away, Apply
+  in the settings). The break-end sound is one that Plasma's Ocean
+  theme has; before, it played nothing.
+- "Paused while a game is running" names the game only when its window
+  is in front.
+- The break screen fits small and scaled screens.
+- The tray widget: one heading when breaks are off or otiumd is not
+  running, Resume only where it helps, and Take a Break Now while
+  breaks are paused for a game or a film. The tray icon no longer
+  comes up before a break that will not be shown.
+- The settings page: help texts stay and grey out with their rows when
+  breaks are off.
+- The otium command: clearer messages; --enable says when reminders
+  start; --resume says why breaks stay paused during a game or a film.
+- Build only: the tests now also need cmake(Qt6Network),
+  libplasma6-components and ocean-sound-theme6. What the package
+  requires is unchanged.
+- Release 1. The repository already has 0.1.0-4.1.
+
+-------------------------------------------------------------------
 Sat Dec 12 20:25:00 UTC 2026 - ahjolinna <ahjolinna@yahoo.com>
 
 - Fix the build. Release 3 failed its service test: the fake screen
