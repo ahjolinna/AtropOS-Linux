@@ -1,4 +1,19 @@
 -------------------------------------------------------------------
+Wed Dec 23 21:00:00 UTC 2026 - ahjolinna <ahjolinna@yahoo.com>
+
+- Updates no longer trust a new repository signing key on their own.
+  ZYPPER_AUTO_IMPORT_KEYS is now 0, transactional-update's default.
+  The openSUSE update servers use plain http, so with 1 anyone on the
+  network path could sign the update data with a key of their own:
+  transactional-update dup imported that key for good and installed
+  their packages. Now such an update stops and nothing is changed.
+  A key whose owner only extends its expiry is still renewed without
+  the option (tried in a container with libzypp 17.38.17 and 17.38.19),
+  and new keys come in openSUSE-build-key, AtropOS-release and
+  atropos-nvidia.
+- Release 32. The repository already has 0.4.0-31.1.
+
+-------------------------------------------------------------------
 Sat Dec 12 21:00:00 UTC 2026 - ahjolinna <ahjolinna@yahoo.com>
 
 - Keep HDA power saving off in every power profile. tuned's stock

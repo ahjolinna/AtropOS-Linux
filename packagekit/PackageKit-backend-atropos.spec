@@ -6,7 +6,7 @@
 
 Name:           PackageKit-backend-atropos
 Version:        0.1.0
-Release:        22
+Release:        23
 Summary:        PackageKit backend that stages AtropOS updates
 License:        GPL-2.0-or-later
 Group:          System/Packages
@@ -39,22 +39,30 @@ Provides:       appstream-provider
 Obsoletes:      libzypp-plugin-appdata
 
 %description
-PackageKit backend used by Discover on AtropOS. Checking for updates runs
-zypper dup --dry-run and reports one System updates row with that
-download size. Update All runs transactional-update dup in a new
-snapshot and does not reboot. While that snapshot is waiting, a check
-returns no packages and asks for a reboot, so Discover does not offer
-Update All again. The user who started the update gets one notification
-then, and a later check does not send another.
+PackageKit backend used by Discover on AtropOS. Checking for updates
+runs zypper dup --dry-run and reports one System updates row: the number
+of packages, the download size and what is updated, new or removed. A
+check does not trust a new repository signing key on its own. Update All
+runs transactional-update dup in a new snapshot and does not reboot.
+While that snapshot is waiting, a check returns no packages and asks for
+a reboot, so Discover does not offer Update All again. The user who
+started the update gets one notification then, and a later check does
+not send another.
 Resolve reports installed packages and staged updates from the last
 check, so Discover can open. Installing or removing individual RPM
 packages is refused. Flatpak updates stay on Discover's Flatpak backend.
 The distro AppStream catalog is not installed, so Discover search lists
 Flatpaks. During an update, Discover's bar and the System updates row
-follow the snapshot, the download and the install.
-A failed update names the file conflict, the missing dependency, the
-package file that was not published yet, or an ERROR: line from the
-snapshot tools. Snapshot cleanup is not the reason shown in Discover.
+follow the download and the install. The bar stays empty while the
+snapshot is made and the update is solved, and waits at 95 percent while
+the snapshot is closed.
+A failed check or update says what happened, whether anything was
+changed and what to do, in plain sentences: a license, a file conflict,
+a missing dependency, a package file that was not published yet, a full
+disk, an unreachable server, another program holding the package
+manager, a key this computer does not trust, a file that failed its
+safety check, or the last lines of the log. Snapshot cleanup is not the
+reason shown in Discover.
 
 %prep
 
@@ -81,9 +89,10 @@ install -D -m 0644 %{SOURCE4} %{buildroot}%{_tmpfilesdir}/atropos-swcatalog.conf
 
 %post
 # transactional-update runs this scriptlet in the new snapshot while
-# packagekitd is waiting on that dup. tukit bind-mounts /run, so a
-# restart stops the live daemon and Discover loses the bus. The new
-# backend starts when the new snapshot boots.
+# packagekitd is still running that dup. The snapshot has its own /run,
+# so a restart there could not reach the running daemon; the check keeps
+# it out of the snapshot. The new backend starts when the new snapshot
+# boots. A plain rpm install restarts packagekitd now.
 if [ -z "${TRANSACTIONAL_UPDATE:-}" ] && [ -x /usr/bin/systemctl ]; then
     systemctl try-restart packagekit.service >/dev/null 2>&1 || :
 fi

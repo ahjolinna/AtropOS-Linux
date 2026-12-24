@@ -1,4 +1,58 @@
 -------------------------------------------------------------------
+Thu Dec 24 12:00:00 UTC 2026 - ahjolinna <ahjolinna@yahoo.com>
+
+- Write every failure as plain sentences without line breaks. Discover
+  joins the lines of an error, so "(13 earlier lines not shown)" and
+  lists ran together. Each text now says what happened and whether
+  anything was changed, then what to do, then "Details:" with a few
+  items. A failed check says "Could not check for updates. Nothing was
+  changed." instead of "The update was not installed".
+- Name more reasons: another program holding the package manager
+  (cannot-get-lock), a repository key this computer does not trust, a
+  file that failed its safety check, rpm's "needs N MB more space"
+  message and a command that could not start. Any other failure shows
+  the last lines of the log without zypper's progress lines, its
+  transaction summary and its licence lines.
+- Group dependency problems by the missing capability, without
+  libzypp's "the to be installed" and the problem numbers, and keep the
+  "must be replaced" cause. No false "HTTP 404" from a count such as
+  "(404/823)" or from a version.
+- Show the reason during Update All in the cases Discover drops without
+  a word: a licence refusal is sent as package-install-blocked and
+  zypper's exit 5 as a transaction error. Cancelled is sent only when
+  the person cancelled.
+- Show repository text as text. Discover reads error details and the
+  update description as markup, so "<" is now shown as "‹", control and
+  direction characters as spaces, invalid UTF-8 is replaced, and the
+  length is capped.
+- A check no longer trusts a new repository signing key on its own: the
+  refresh and the dry run run without --gpg-auto-import-keys. A key
+  whose owner only extends its expiry is still renewed. pkcon -y no
+  longer runs a failed update again and again after a key failure.
+- Cancel ends as soon as transactional-update reports that zypper
+  returned. A cancelled update gets 120 seconds after SIGTERM before
+  SIGKILL, so transactional-update can remove its snapshot; a check
+  keeps 10 seconds. stdout and stderr have a line buffer each, so their
+  lines no longer merge.
+- Finish the System updates row when an update made no new snapshot; it
+  stayed at 7 % "setup". Every finished job reports status finished.
+  Download-only requests are refused: they ran a full update.
+- The System updates row shows "N packages" as its version, a summary
+  with the download size, and a description that lists what is updated,
+  new and removed. The notification says "System updates ready".
+- Resolve no longer offers a package that the update removes, and reads
+  rpm's epoch 0 as zypper does. A whitespace-only error message from
+  zypper is no error.
+- Check again when zypper refreshed or a repository was added or
+  removed outside Discover: /var/cache/zypp/raw and /etc/zypp/repos.d
+  are now markers. The old transactional-update state file is not, as
+  6.2.1 no longer updates it. A list dated in the future counts as old.
+- The test build runs every entry point against stand-in programs in a
+  temporary folder and refuses to run where it could reach a real
+  program or bus. A GLib critical fails it.
+- Release 23. The repository already has 0.1.0-22.1.
+
+-------------------------------------------------------------------
 Tue Dec 01 22:00:00 UTC 2026 - ahjolinna <ahjolinna@yahoo.com>
 
 - Lock UseOfflineUpdates in /etc/xdg/discoverrc, so System Settings >
