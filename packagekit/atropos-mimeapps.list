@@ -1,0 +1,5 @@
+# AtropOS: Discover cannot install a single .rpm file here (the system
+# updates as a whole), so it is not offered for .rpm files. Ark opens them
+# and lists what is inside. Shipped by PackageKit-backend-atropos.
+[Removed Associations]
+application/x-rpm=org.kde.discover.desktop

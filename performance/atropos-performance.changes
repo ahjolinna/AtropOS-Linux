@@ -1,4 +1,15 @@
 -------------------------------------------------------------------
+Sun Dec 27 02:00:00 UTC 2026 - ahjolinna <ahjolinna@yahoo.com>
+
+- System updates from Discover (Update All, a package licence in them
+  and PackageKit's offline trigger) need an administrator's password
+  for every account that is not an administrator at the machine: other
+  local accounts, and every account over SSH or in a background
+  session. An administrator (wheel) at the machine still needs none.
+  Before, polkit-default-privs let any active local account update.
+- Release 33. The repository already has 0.4.0-32.1.
+
+-------------------------------------------------------------------
 Wed Dec 23 21:00:00 UTC 2026 - ahjolinna <ahjolinna@yahoo.com>
 
 - Updates no longer trust a new repository signing key on their own.

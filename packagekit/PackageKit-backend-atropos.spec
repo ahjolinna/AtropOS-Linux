@@ -6,7 +6,7 @@
 
 Name:           PackageKit-backend-atropos
 Version:        0.1.0
-Release:        23
+Release:        24
 Summary:        PackageKit backend that stages AtropOS updates
 License:        GPL-2.0-or-later
 Group:          System/Packages
@@ -21,6 +21,8 @@ Source1:        atropos-packagekit.conf
 Source2:        atropos-offline-update.conf
 Source3:        discoverrc
 Source4:        atropos-swcatalog.conf
+Source5:        atropos-mimeapps.list
+Source6:        atropos-packagekit-cache.conf
 Requires:       PackageKit
 Requires:       transactional-update
 Requires:       zypper
@@ -50,7 +52,8 @@ started the update gets one notification then, and a later check does
 not send another.
 Resolve reports installed packages and staged updates from the last
 check, so Discover can open. Installing or removing individual RPM
-packages is refused. Flatpak updates stay on Discover's Flatpak backend.
+packages is refused, and Discover is not offered for .rpm files.
+Flatpak updates stay on Discover's Flatpak backend.
 The distro AppStream catalog is not installed, so Discover search lists
 Flatpaks. During an update, Discover's bar and the System updates row
 follow the download and the install. The bar stays empty while the
@@ -65,18 +68,30 @@ safety check, or the last lines of the log. Snapshot cleanup is not the
 reason shown in Discover.
 
 %prep
+# A copy in the build directory, so that the debugsource package of OBS's
+# debuginfo flag contains the source that gdb shows.
+cp -p %{SOURCE0} .
 
 %build
 gcc -shared -fPIC %{optflags} -Wall -Wextra \
 	$(pkg-config --cflags glib-2.0 packagekit-glib2) \
-	-o libpk_backend_atropos.so %{SOURCE0} \
+	-o libpk_backend_atropos.so pk-backend-atropos.c \
 	$(pkg-config --libs glib-2.0 packagekit-glib2)
 
 %check
+# The backend copies PackageKit 1.4.0's backend prototypes: PackageKit
+# installs no backend header, and a wrong prototype still links. For a new
+# PackageKit, compare them with its pk-backend.h and pk-backend-job.h,
+# then change the version here.
+pk_version=$(pkg-config --modversion packagekit-glib2)
+if [ "$pk_version" != 1.4.0 ]; then
+	echo "PackageKit is $pk_version, not 1.4.0: check the backend prototypes" >&2
+	exit 1
+fi
 # The parser and error-text tests in the source. A failure stops the build.
 gcc %{optflags} -Wall -Wextra -DATROPOS_PK_TEST \
 	$(pkg-config --cflags glib-2.0 packagekit-glib2) \
-	-o atropos-pk-test %{SOURCE0} \
+	-o atropos-pk-test pk-backend-atropos.c \
 	$(pkg-config --libs glib-2.0 packagekit-glib2)
 ./atropos-pk-test
 
@@ -86,6 +101,8 @@ install -D -m 0644 %{SOURCE1} %{buildroot}%{_unitdir}/packagekit.service.d/atrop
 install -D -m 0644 %{SOURCE2} %{buildroot}%{_unitdir}/packagekit-offline-update.service.d/atropos.conf
 install -D -m 0644 %{SOURCE3} %{buildroot}%{_sysconfdir}/xdg/discoverrc
 install -D -m 0644 %{SOURCE4} %{buildroot}%{_tmpfilesdir}/atropos-swcatalog.conf
+install -D -m 0644 %{SOURCE5} %{buildroot}%{_sysconfdir}/xdg/mimeapps.list
+install -D -m 0644 %{SOURCE6} %{buildroot}%{_tmpfilesdir}/atropos-packagekit-cache.conf
 
 %post
 # transactional-update runs this scriptlet in the new snapshot while
@@ -110,6 +127,8 @@ fi
 %dir %{_unitdir}/packagekit-offline-update.service.d
 %{_unitdir}/packagekit-offline-update.service.d/atropos.conf
 %config(noreplace) %{_sysconfdir}/xdg/discoverrc
+%config(noreplace) %{_sysconfdir}/xdg/mimeapps.list
 %{_tmpfilesdir}/atropos-swcatalog.conf
+%{_tmpfilesdir}/atropos-packagekit-cache.conf
 
 %changelog

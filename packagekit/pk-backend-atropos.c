@@ -10,7 +10,7 @@
  * puts Discover's update page on its Restart screen. Progress during the
  * update is read from transactional-update's output (Update progress).
  *
- * Discover cannot cancel a check, so each check command has a time limit.
+ * Discover cannot cancel a check, so the whole check has one time limit.
  *
  * Package installs and removals are refused; applications come from
  * Flathub. Resolve answers from the RPM database and the last check, so
@@ -41,7 +41,9 @@
 #include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
+#include <stdlib.h>
 #include <sys/stat.h>
+#include <sys/statvfs.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -88,7 +90,8 @@ gboolean pk_backend_is_online (PkBackend *backend);
  * Discover has no Cancel button while it checks, so a check that never
  * ends leaves it on "Fetching updates" until packagekitd restarts. On a
  * bad connection zypper can retry a stalled mirror for far longer than
- * this. Each check command gets this long; the update itself has no limit.
+ * this. The whole check gets this long: the network wait, the refresh and
+ * the dry run together (collect_updates). The update itself has no limit.
  * run_command reads 0 as "no limit", so it must stay above 0.
  */
 #define ATROPOS_CHECK_TIMEOUT_SECS (5 * 60)
@@ -109,6 +112,22 @@ static gint64 atropos_test_second_us = G_USEC_PER_SEC;
 #else
 #define ATROPOS_SECOND_US G_USEC_PER_SEC
 #endif
+/*
+ * Free space before Update All (space_check). The update is refused only
+ * when the space is clearly too little, so that a good update is never
+ * refused: btrfs free space is approximate, and snapshots share data. The
+ * root needs the download, plus half of zypper's installed size
+ * (space-usage-installed; compression), plus ATROPOS_SPACE_MARGIN_BYTES
+ * for btrfs metadata and the running system. The ESP (the vfat file
+ * system at /efi, /boot or /boot/efi, the last mountinfo entry for it,
+ * never autofs) needs ATROPOS_ESP_MIN_BYTES for every update: each new
+ * snapshot writes boot files there. sdbootutil makes room above that
+ * itself.
+ */
+#define ATROPOS_SPACE_MARGIN_BYTES ((guint64) 1024 * 1024 * 1024)
+#define ATROPOS_ESP_MIN_BYTES ((guint64) 32 * 1024 * 1024)
+/* Mounted file systems: read through atropos_path, so tests use a stand-in. */
+#define ATROPOS_MOUNTINFO "/proc/self/mountinfo"
 /* openSUSE's rpm uses the ndb backend. sqlite is the upstream default. */
 static const gchar *const atropos_rpmdb_files[] = {
 	"/usr/lib/sysimage/rpm/Packages.db",
@@ -149,8 +168,62 @@ atropos_path (const gchar *path)
 #define atropos_path(path) (path)
 #endif
 
+/*
+ * Space on the file system that holds PATH, in bytes: AVAIL as an
+ * unprivileged program sees it (f_bavail * f_frsize) and TOTAL (f_blocks *
+ * f_frsize), saturated at G_MAXUINT64. FALSE when statvfs fails; space_check
+ * then refuses nothing. The test build never asks a real file system: it
+ * answers from atropos_test_free (a list that ends with a NULL path) and
+ * returns FALSE for every path not in it.
+ */
+#ifdef ATROPOS_PK_TEST
+typedef struct {
+	const gchar *path;
+	guint64 avail;
+	guint64 total;
+} AtroposTestFree;
+static const AtroposTestFree *atropos_test_free;
+static guint atropos_test_free_calls;
+#else
+static guint64
+atropos_mul_sat (guint64 a, guint64 b)
+{
+	return (a != 0 && b > G_MAXUINT64 / a) ? G_MAXUINT64 : a * b;
+}
+#endif
+
+static gboolean
+atropos_fs_space (const gchar *path, guint64 *avail, guint64 *total)
+{
+#ifdef ATROPOS_PK_TEST
+	const AtroposTestFree *f;
+
+	atropos_test_free_calls++;
+	for (f = atropos_test_free; path != NULL && f != NULL && f->path != NULL; f++) {
+		if (g_strcmp0 (f->path, path) == 0) {
+			*avail = f->avail;
+			*total = f->total;
+			return TRUE;
+		}
+	}
+	return FALSE;
+#else
+	struct statvfs st;
+
+	if (path == NULL || statvfs (path, &st) != 0)
+		return FALSE;
+	*avail = atropos_mul_sat (st.f_frsize, st.f_bavail);
+	*total = atropos_mul_sat (st.f_frsize, st.f_blocks);
+	return TRUE;
+#endif
+}
+
 /* Discover shows this single row instead of one row per RPM. */
 #define ATROPOS_BUNDLE_NAME "System updates"
+/* The details page's link. The license stays "unknown". */
+#define ATROPOS_DETAILS_URL "https://github.com/ahjolinna/AtropOS-Linux"
+/* T19's vendor sentence: it only informs. */
+#define ATROPOS_VENDOR_HEAD "Now from another publisher"
 #define ATROPOS_NOTIFY_APP "AtropOS"
 #define ATROPOS_NOTIFY_TITLE "System updates ready"
 #define ATROPOS_NOTIFY_BODY "The updates take effect when you restart the computer. You can keep working until then."
@@ -350,13 +423,26 @@ atropos_run_clear (AtroposRun *run)
 #define ATROPOS_DOWNLOAD_END 50
 #define ATROPOS_INSTALL_END 95
 
+/*
+ * Cancel counts: run_command stops the run, or does at its next turn.
+ * PackageKit then shows its own Cancel status, so the output read
+ * meanwhile changes no status and no progress. After zypper has returned,
+ * Cancel is ignored (note_line) and the update goes on as before.
+ */
+static gboolean
+run_stopping (PkBackendJob *job, const AtroposRun *run)
+{
+	return run->cancelled || run->timed_out ||
+		(!run->committed && pk_backend_job_is_cancelled (job));
+}
+
 static void
 advance (PkBackendJob *job, AtroposRun *run, guint overall)
 {
 	PkStatusEnum item_status;
 	guint percentage;
 
-	if (overall > 100 || overall <= run->overall)
+	if (overall > 100 || overall <= run->overall || run_stopping (job, run))
 		return;
 	run->overall = overall;
 	if (run->phase < ATROPOS_PHASE_INSTALL) {
@@ -372,9 +458,12 @@ advance (PkBackendJob *job, AtroposRun *run, guint overall)
 	pk_backend_job_set_item_progress (job, run->item_id, item_status, overall);
 }
 
+/* While stopping the phase stays too: the next line that starts it sends it then. */
 static void
 enter_phase (PkBackendJob *job, AtroposRun *run, AtroposPhase phase, PkStatusEnum status)
 {
+	if (run_stopping (job, run))
+		return;
 	/* The status goes first: Discover reads it when the percentage changes. */
 	pk_backend_job_set_status (job, status);
 	if (phase == ATROPOS_PHASE_INSTALL && run->phase < ATROPOS_PHASE_INSTALL)
@@ -449,12 +538,14 @@ note_prepare_line (PkBackendJob *job, AtroposRun *run, const gchar *line)
 	if (g_str_has_prefix (line, "ID: ")) {
 		advance (job, run, 3);	/* tukit made the new snapshot */
 	} else if (g_str_has_prefix (line, "Executing `zypper")) {
-		pk_backend_job_set_status (job, PK_STATUS_ENUM_REFRESH_CACHE);
+		if (!run_stopping (job, run))
+			pk_backend_job_set_status (job, PK_STATUS_ENUM_REFRESH_CACHE);
 		advance (job, run, 4);
 	} else if (g_str_has_prefix (line, "Reading installed packages")) {
 		advance (job, run, 6);
 	} else if (g_str_has_prefix (line, "Computing distribution upgrade")) {
-		pk_backend_job_set_status (job, PK_STATUS_ENUM_DEP_RESOLVE);
+		if (!run_stopping (job, run))
+			pk_backend_job_set_status (job, PK_STATUS_ENUM_DEP_RESOLVE);
 		advance (job, run, 7);
 	} else if (summary_downloads (line, &expected)) {
 		run->expected = expected;
@@ -540,20 +631,138 @@ note_line (PkBackendJob *job, AtroposRun *run, const gchar *line)
 }
 
 /*
+ * What is kept of each command's output. A failure text needs the start
+ * (a licence or solver problem comes early) and the end (the reason and
+ * transactional-update's exit), not the middle of a long install, and
+ * root packagekitd should not hold a log of any size. So each stream keeps
+ * its first ATROPOS_OUTPUT_HEAD and its last ATROPOS_OUTPUT_TAIL bytes. A
+ * cut drops the partial line at each side of what is left out and puts
+ * one line there (ATROPOS_CUT_HEAD ...), which the failure text treats as
+ * noise. The largest recorded update printed 311 KiB, so a real one is
+ * rarely cut.
+ *
+ * The dry run's stdout (--xmlout) is the XML document the check parses, with
+ * a description per package (911 KB for a full rebuild). It is kept whole
+ * while it fits in ATROPOS_XML_MAX, the cut line included; a longer one
+ * keeps only its start, so the parser rejects it (T7). Resolve's rpm -qa
+ * (--queryformat) is read the same way: about 70 bytes a package, so the
+ * list is whole up to about 200,000 installed packages; a cut one loses its
+ * end, never its middle.
+ *
+ * note_output keeps at most ATROPOS_LINE_MAX bytes of one line.
+ */
+#define ATROPOS_OUTPUT_HEAD ((gsize) 64 * 1024)
+#define ATROPOS_OUTPUT_TAIL ((gsize) 256 * 1024)
+#define ATROPOS_XML_MAX ((gsize) 16 * 1024 * 1024)
+#define ATROPOS_LINE_MAX ((gsize) 4096)
+#define ATROPOS_CUT_HEAD "[atropos-packagekit left out "
+#define ATROPOS_CUT_LINE ATROPOS_CUT_HEAD "%" G_GUINT64_FORMAT " bytes of output here]\n"
+/* Room for the cut line, so that a cut dry run stays within ATROPOS_XML_MAX. */
+#define ATROPOS_CUT_ROOM 128
+
+typedef struct {
+	GString *buf;
+	gsize head_max;
+	gsize tail_max;		/* 0: nothing after the head is kept */
+	gboolean cut;
+	gsize head_len;		/* after the cut: the head, which ends at a line end */
+	gboolean tail_whole;	/* the byte before the kept end is a newline */
+	guint64 dropped;
+} AtroposStream;
+
+static void
+stream_init (AtroposStream *s, gsize head_max, gsize tail_max)
+{
+	memset (s, 0, sizeof *s);
+	s->buf = g_string_new (NULL);
+	s->head_max = head_max;
+	s->tail_max = tail_max;
+}
+
+/* Leaves out LEN bytes at the start of what follows the head. */
+static void
+stream_drop (AtroposStream *s, gsize len)
+{
+	if (len == 0)
+		return;
+	s->tail_whole = s->buf->str[s->head_len + len - 1] == '\n';
+	g_string_erase (s->buf, s->head_len, len);
+	s->dropped += len;
+}
+
+static void
+stream_add (AtroposStream *s, const gchar *data, gsize len)
+{
+	if (!s->cut && s->buf->len + len > s->head_max + s->tail_max) {
+		/* The head is the first head_max bytes, so the chunk fills it first. */
+		gsize fill = s->buf->len < s->head_max ? MIN (len, s->head_max - s->buf->len) : 0;
+		gsize keep;
+
+		g_string_append_len (s->buf, data, fill);
+		data += fill;
+		len -= fill;
+		keep = MIN (s->buf->len, s->head_max);
+		while (keep > 0 && s->buf->str[keep - 1] != '\n')
+			keep--;
+		s->cut = TRUE;
+		s->head_len = keep;
+		s->tail_whole = TRUE;
+	}
+	if (s->cut && s->tail_max == 0) {
+		s->dropped += len;
+		stream_drop (s, s->buf->len - s->head_len);
+		return;
+	}
+	g_string_append_len (s->buf, data, len);
+	/* Cut back once the end is twice its size, so each byte moves at most once. */
+	if (s->cut && s->buf->len - s->head_len > 2 * s->tail_max)
+		stream_drop (s, s->buf->len - s->head_len - s->tail_max);
+}
+
+/* The kept text. Frees the stream. */
+static gchar *
+stream_finish (AtroposStream *s)
+{
+	if (s->cut) {
+		gsize tail = s->buf->len - s->head_len;
+		gchar *line;
+
+		if (tail > s->tail_max)
+			stream_drop (s, tail - s->tail_max);
+		if (!s->tail_whole) {
+			const gchar *start = s->buf->str + s->head_len;
+			const gchar *nl = memchr (start, '\n', s->buf->len - s->head_len);
+
+			stream_drop (s, nl != NULL ? (gsize) (nl - start) + 1 : s->buf->len - s->head_len);
+		}
+		line = g_strdup_printf (ATROPOS_CUT_LINE, s->dropped);
+		g_string_insert (s->buf, s->head_len, line);
+		g_free (line);
+	}
+	return g_string_free (s->buf, FALSE);
+}
+
+/*
  * LINE holds one pipe's output after its last newline. Each pipe has its
- * own, so a piece of stderr never joins a half line of stdout.
+ * own, so a piece of stderr never joins a half line of stdout. Only the
+ * first ATROPOS_LINE_MAX bytes of a line are kept for note_line.
  */
 static void
 note_output (PkBackendJob *job, AtroposRun *run, GString *line, const gchar *chunk, gboolean flush)
 {
-	gchar *nl;
+	const gchar *p = chunk;
 
-	if (chunk != NULL)
-		g_string_append (line, chunk);
-	while ((nl = strchr (line->str, '\n')) != NULL) {
-		*nl = '\0';
+	while (p != NULL && *p != '\0') {
+		const gchar *nl = strchr (p, '\n');
+		gsize len = nl != NULL ? (gsize) (nl - p) : strlen (p);
+
+		if (line->len < ATROPOS_LINE_MAX)
+			g_string_append_len (line, p, MIN (len, ATROPOS_LINE_MAX - line->len));
+		if (nl == NULL)
+			break;
 		note_line (job, run, line->str);
-		g_string_erase (line, 0, (nl - line->str) + 1);
+		g_string_truncate (line, 0);
+		p = nl + 1;
 	}
 	if (flush && line->len > 0) {
 		note_line (job, run, line->str);
@@ -568,7 +777,7 @@ note_output (PkBackendJob *job, AtroposRun *run, GString *line, const gchar *chu
  * after the command has already failed.
  */
 static void
-read_pipe (gint fd, GString *buf, GString *line, PkBackendJob *job, AtroposRun *run, gboolean *eof)
+read_pipe (gint fd, AtroposStream *stream, GString *line, PkBackendJob *job, AtroposRun *run, gboolean *eof)
 {
 	gchar tmp[4096];
 	ssize_t n;
@@ -576,7 +785,7 @@ read_pipe (gint fd, GString *buf, GString *line, PkBackendJob *job, AtroposRun *
 	n = read (fd, tmp, sizeof tmp - 1);
 	if (n > 0) {
 		tmp[n] = '\0';
-		g_string_append_len (buf, tmp, n);
+		stream_add (stream, tmp, (gsize) n);
 		note_output (job, run, line, tmp, FALSE);
 		return;
 	}
@@ -605,8 +814,11 @@ run_command (PkBackendJob *job, gchar **argv, AtroposRun *run, guint timeout_sec
 	gint out_fd = -1;
 	gint err_fd = -1;
 	GError *error = NULL;
-	GString *out_buf;
-	GString *err_buf;
+	AtroposStream out_buf;
+	AtroposStream err_buf;
+	/* The dry run's XML and rpm -qa (Resolve) are read whole; every other stream is a log. */
+	gboolean xml = g_strv_contains ((const gchar *const *) argv, "--xmlout") ||
+		g_strv_contains ((const gchar *const *) argv, "--queryformat");
 	GString *out_line;
 	GString *err_line;
 	gboolean out_eof = FALSE;
@@ -678,8 +890,11 @@ run_command (PkBackendJob *job, gchar **argv, AtroposRun *run, guint timeout_sec
 	if (timeout_secs > 0)
 		deadline = g_get_monotonic_time () + (gint64) timeout_secs * G_USEC_PER_SEC;
 
-	out_buf = g_string_new (NULL);
-	err_buf = g_string_new (NULL);
+	if (xml)
+		stream_init (&out_buf, ATROPOS_XML_MAX - ATROPOS_CUT_ROOM, 0);
+	else
+		stream_init (&out_buf, ATROPOS_OUTPUT_HEAD, ATROPOS_OUTPUT_TAIL);
+	stream_init (&err_buf, ATROPOS_OUTPUT_HEAD, ATROPOS_OUTPUT_TAIL);
 	out_line = g_string_new (NULL);
 	err_line = g_string_new (NULL);
 	while (!out_eof || !err_eof || !exited) {
@@ -727,9 +942,9 @@ run_command (PkBackendJob *job, gchar **argv, AtroposRun *run, guint timeout_sec
 		 */
 		if (poll (npfd > 0 ? pfd : NULL, npfd, 200) > 0) {
 			if (out_slot >= 0 && (pfd[out_slot].revents & (POLLIN | POLLHUP | POLLERR)) != 0)
-				read_pipe (out_fd, out_buf, out_line, job, run, &out_eof);
+				read_pipe (out_fd, &out_buf, out_line, job, run, &out_eof);
 			if (err_slot >= 0 && (pfd[err_slot].revents & (POLLIN | POLLHUP | POLLERR)) != 0)
-				read_pipe (err_fd, err_buf, err_line, job, run, &err_eof);
+				read_pipe (err_fd, &err_buf, err_line, job, run, &err_eof);
 		}
 
 		if (!exited) {
@@ -769,8 +984,8 @@ run_command (PkBackendJob *job, gchar **argv, AtroposRun *run, guint timeout_sec
 	if (err_fd >= 0)
 		close (err_fd);
 	g_spawn_close_pid (pid);
-	run->output = g_string_free (out_buf, FALSE);
-	run->stderr_text = g_string_free (err_buf, FALSE);
+	run->output = stream_finish (&out_buf);
+	run->stderr_text = stream_finish (&err_buf);
 	/*
 	 * 102 and 103 are zypper's "finished, reboot or restart suggested"
 	 * codes. The command did its work. 106 (a repository was skipped)
@@ -794,13 +1009,69 @@ attr_value (const gchar **names, const gchar **values, const gchar *key)
 	return NULL;
 }
 
+/*
+ * T19's vendor sentence: the packages that come from another vendor after
+ * the dup. zypper's XML names no vendor, so the sentence names packages.
+ * They are a separate list: the row's count, its id and Resolve read only
+ * the package sections.
+ */
+#define ATROPOS_VENDOR_FILE ATROPOS_CACHE_DIR "/vendor-changes"
+#define ATROPOS_VENDOR_NAMES_MAX 10
+#define ATROPOS_VENDOR_NAME_MAX 64
+
 typedef struct {
 	gchar *section;
 	GPtrArray *pkgs;
 	gboolean in_error;
 	GString *error_text;
 	guint64 download_size;
+	guint64 installed_size;	/* space-usage-installed, for space_check */
+	gboolean in_vendor;	/* inside <to-change-vendor> */
+	GPtrArray *vendors;	/* its package names */
 } ParseState;
+
+/*
+ * zypper's space-usage-installed in bytes. It is signed in zypper's XML
+ * like space-usage-diff, so a value below 0, or one that is not a number,
+ * is 0.
+ */
+static guint64
+installed_size_value (const gchar *text)
+{
+	gchar *end = NULL;
+	gint64 value;
+
+	if (text == NULL)
+		return 0;
+	value = g_ascii_strtoll (text, &end, 10);
+	if (end == text || *end != '\0' || value < 0)
+		return 0;
+	return (guint64) value;
+}
+
+/*
+ * Adds a vendor-change name as T19 shows it: as text like every name, at
+ * most ATROPOS_VENDOR_NAME_MAX bytes, each name once.
+ */
+static void
+vendors_add (GPtrArray *vendors, const gchar *raw)
+{
+	gchar *field;
+	gchar *name;
+
+	if (raw == NULL || raw[0] == '\0')
+		return;
+	field = atropos_field (raw);
+	name = atropos_display_text (field, ATROPOS_VENDOR_NAME_MAX);
+	g_free (field);
+	for (guint i = 0; i < vendors->len; i++) {
+		if (g_strcmp0 (g_ptr_array_index (vendors, i), name) == 0) {
+			g_free (name);
+			return;
+		}
+	}
+	g_ptr_array_add (vendors, name);
+}
 
 static void
 parse_start (GMarkupParseContext *context, const gchar *name, const gchar **names, const gchar **values, gpointer user, GError **error)
@@ -818,6 +1089,11 @@ parse_start (GMarkupParseContext *context, const gchar *name, const gchar **name
 		state->section = g_strdup (name + 3);
 		return;
 	}
+	/* Its packages are also in to-upgrade, to-downgrade or to-reinstall. */
+	if (g_strcmp0 (name, "to-change-vendor") == 0) {
+		state->in_vendor = TRUE;
+		return;
+	}
 	if (g_strcmp0 (name, "message") == 0 && g_strcmp0 (attr_value (names, values, "type"), "error") == 0) {
 		state->in_error = TRUE;
 		return;
@@ -831,12 +1107,19 @@ parse_start (GMarkupParseContext *context, const gchar *name, const gchar **name
 
 		if (download != NULL && download[0] != '\0')
 			state->download_size = g_ascii_strtoull (download, NULL, 10);
+		state->installed_size = installed_size_value (attr_value (names, values, "space-usage-installed"));
 		return;
 	}
-	if (g_strcmp0 (name, "solvable") != 0 || state->section == NULL)
+	if (g_strcmp0 (name, "solvable") != 0)
 		return;
 	type = attr_value (names, values, "type");
 	if (type != NULL && g_strcmp0 (type, "package") != 0)
+		return;
+	if (state->in_vendor) {
+		vendors_add (state->vendors, attr_value (names, values, "name"));
+		return;
+	}
+	if (state->section == NULL)
 		return;
 	pkg = g_new0 (AtroposPkg, 1);
 	pkg->section = g_strdup (state->section);
@@ -859,6 +1142,8 @@ parse_end (GMarkupParseContext *context, const gchar *name, gpointer user, GErro
 	    g_strcmp0 (name + 3, state->section) == 0) {
 		g_clear_pointer (&state->section, g_free);
 	}
+	if (g_strcmp0 (name, "to-change-vendor") == 0)
+		state->in_vendor = FALSE;
 	if (g_strcmp0 (name, "message") == 0)
 		state->in_error = FALSE;
 }
@@ -874,8 +1159,14 @@ parse_text (GMarkupParseContext *context, const gchar *text, gsize len, gpointer
 		g_string_append_len (state->error_text, text, len);
 }
 
+/*
+ * The dry run's packages, its download size, and for space_check and T19
+ * its installed size and the vendor-change names (INSTALLED_SIZE and
+ * VENDORS_OUT may be NULL).
+ */
 static GPtrArray *
-parse_zypper_xml (const gchar *xml, gchar **error_text, guint64 *download_size)
+parse_dry_run (const gchar *xml, gchar **error_text, guint64 *download_size, guint64 *installed_size,
+	       GPtrArray **vendors_out)
 {
 	GMarkupParser vtable = {
 		parse_start,
@@ -894,6 +1185,9 @@ parse_zypper_xml (const gchar *xml, gchar **error_text, guint64 *download_size)
 	state.in_error = FALSE;
 	state.error_text = g_string_new (NULL);
 	state.download_size = 0;
+	state.installed_size = 0;
+	state.in_vendor = FALSE;
+	state.vendors = g_ptr_array_new_with_free_func (g_free);
 	context = g_markup_parse_context_new (&vtable, 0, &state, NULL);
 	ok = g_markup_parse_context_parse (context, xml, -1, &error) &&
 	     g_markup_parse_context_end_parse (context, &error);
@@ -902,15 +1196,26 @@ parse_zypper_xml (const gchar *xml, gchar **error_text, guint64 *download_size)
 	if (!ok) {
 		if (download_size != NULL)
 			*download_size = 0;
+		if (installed_size != NULL)
+			*installed_size = 0;
+		if (vendors_out != NULL)
+			*vendors_out = NULL;
 		if (error_text != NULL)
 			*error_text = g_strdup (error->message);
 		g_error_free (error);
 		g_ptr_array_free (state.pkgs, TRUE);
+		g_ptr_array_free (state.vendors, TRUE);
 		g_string_free (state.error_text, TRUE);
 		return NULL;
 	}
 	if (download_size != NULL)
 		*download_size = state.download_size;
+	if (installed_size != NULL)
+		*installed_size = state.installed_size;
+	if (vendors_out != NULL)
+		*vendors_out = state.vendors;
+	else
+		g_ptr_array_free (state.vendors, TRUE);
 	if (error_text != NULL) {
 		/* g_strstrip leaves the GString's len: test the first byte. */
 		g_strstrip (state.error_text->str);
@@ -923,6 +1228,15 @@ parse_zypper_xml (const gchar *xml, gchar **error_text, guint64 *download_size)
 		g_string_free (state.error_text, TRUE);
 	return state.pkgs;
 }
+
+#ifdef ATROPOS_PK_TEST
+/* The old interface: the tests and the old main () block parse with it. */
+static GPtrArray *
+parse_zypper_xml (const gchar *xml, gchar **error_text, guint64 *download_size)
+{
+	return parse_dry_run (xml, error_text, download_size, NULL, NULL);
+}
+#endif
 
 static gboolean
 write_cache (GPtrArray *pkgs)
@@ -946,15 +1260,20 @@ write_cache (GPtrArray *pkgs)
 	return ok;
 }
 
+/*
+ * The download size, and on the second line the installed size for
+ * space_check. A forced refresh deletes the file, so both go together. A
+ * file of the version before has one line: the installed size is then 0.
+ */
 static gboolean
-write_download_size (guint64 download_size)
+write_download_size (guint64 download_size, guint64 installed_size)
 {
 	gchar *text;
 	gboolean ok;
 
 	if (g_mkdir_with_parents (atropos_path (ATROPOS_CACHE_DIR), 0755) != 0)
 		return FALSE;
-	text = g_strdup_printf ("%" G_GUINT64_FORMAT "\n", download_size);
+	text = g_strdup_printf ("%" G_GUINT64_FORMAT "\n%" G_GUINT64_FORMAT "\n", download_size, installed_size);
 	ok = g_file_set_contents (atropos_path (ATROPOS_SIZE_FILE), text, -1, NULL);
 	g_free (text);
 	return ok;
@@ -971,6 +1290,62 @@ read_download_size (void)
 	download_size = g_ascii_strtoull (text, NULL, 10);
 	g_free (text);
 	return download_size;
+}
+
+static guint64
+read_installed_size (void)
+{
+	gchar *text = NULL;
+	gchar **lines;
+	guint64 installed_size;
+
+	if (!g_file_get_contents (atropos_path (ATROPOS_SIZE_FILE), &text, NULL, NULL))
+		return 0;
+	lines = g_strsplit (text, "\n", 3);
+	g_free (text);
+	installed_size = lines[0] != NULL ? installed_size_value (lines[1]) : 0;
+	g_strfreev (lines);
+	return installed_size;
+}
+
+/*
+ * The vendor-change names, one per line (atropos_field leaves no line
+ * break in a name). No vendor change: no file, so an old list never shows.
+ */
+static gboolean
+write_vendors (GPtrArray *vendors)
+{
+	GString *text;
+	gboolean ok;
+
+	if (vendors == NULL || vendors->len == 0)
+		return g_unlink (atropos_path (ATROPOS_VENDOR_FILE)) == 0 || errno == ENOENT;
+	if (g_mkdir_with_parents (atropos_path (ATROPOS_CACHE_DIR), 0755) != 0)
+		return FALSE;
+	text = g_string_new (NULL);
+	for (guint i = 0; i < vendors->len; i++)
+		g_string_append_printf (text, "%s\n", (const gchar *) g_ptr_array_index (vendors, i));
+	ok = g_file_set_contents (atropos_path (ATROPOS_VENDOR_FILE), text->str, text->len, NULL);
+	g_string_free (text, TRUE);
+	return ok;
+}
+
+/* The names as written, checked again as T19 shows them. Never NULL. */
+static GPtrArray *
+read_vendors (void)
+{
+	GPtrArray *vendors = g_ptr_array_new_with_free_func (g_free);
+	gchar *text = NULL;
+	gchar **lines;
+
+	if (!g_file_get_contents (atropos_path (ATROPOS_VENDOR_FILE), &text, NULL, NULL))
+		return vendors;
+	lines = g_strsplit (text, "\n", -1);
+	g_free (text);
+	for (guint i = 0; lines[i] != NULL; i++)
+		vendors_add (vendors, lines[i]);
+	g_strfreev (lines);
+	return vendors;
 }
 
 static GPtrArray *
@@ -1015,7 +1390,9 @@ read_cache (void)
  * A newer mtime means zypper or transactional-update ran outside Discover,
  * or the repositories changed. A refresh replaces the folders in
  * /var/cache/zypp/raw (the folder above them keeps its date); adding or
- * removing a repository changes /etc/zypp/repos.d; zypper's own state is
+ * removing a repository or a service changes /etc/zypp/repos.d or
+ * /etc/zypp/services.d, and editing one changes its file (the folder keeps
+ * its date); a package lock changes /etc/zypp/locks; zypper's own state is
  * in /var/lib/zypp; every transactional-update run writes its log.
  * transactional-update 6.2 keeps its state file in /run, so the old one in
  * /var/lib/misc is no marker. /run/reboot-needed is handled before this
@@ -1024,10 +1401,40 @@ read_cache (void)
 static const gchar *const atropos_cache_markers[] = {
 	"/var/cache/zypp/raw",
 	"/etc/zypp/repos.d",
+	"/etc/zypp/services.d",
+	"/etc/zypp/locks",
 	"/var/lib/zypp",
 	"/var/log/transactional-update.log",
 	NULL,
 };
+/* Markers whose files are markers too. */
+static const gchar *const atropos_cache_marker_dirs[] = {
+	"/etc/zypp/repos.d",
+	"/etc/zypp/services.d",
+	NULL,
+};
+
+/* Whether a file in DIR (a real path) is newer than CACHED. */
+static gboolean
+marker_dir_is_newer (const gchar *dir, gint64 cached)
+{
+	const gchar *full = atropos_path (dir);
+	GDir *folder = g_dir_open (full, 0, NULL);
+	const gchar *name;
+	gboolean newer = FALSE;
+
+	if (folder == NULL)
+		return FALSE;
+	while (!newer && (name = g_dir_read_name (folder)) != NULL) {
+		gchar *path = g_build_filename (full, name, NULL);
+		GStatBuf st;
+
+		newer = g_stat (path, &st) == 0 && (gint64) st.st_mtime > cached;
+		g_free (path);
+	}
+	g_dir_close (folder);
+	return newer;
+}
 
 static gboolean
 cache_is_fresh (guint max_age)
@@ -1049,6 +1456,10 @@ cache_is_fresh (guint max_age)
 
 		if (g_stat (atropos_path (atropos_cache_markers[i]), &marker) == 0 &&
 		    (gint64) marker.st_mtime > cached)
+			return FALSE;
+	}
+	for (i = 0; atropos_cache_marker_dirs[i] != NULL; i++) {
+		if (marker_dir_is_newer (atropos_cache_marker_dirs[i], cached))
 			return FALSE;
 	}
 	return TRUE;
@@ -1199,6 +1610,19 @@ typedef struct {
 	"later, if possible on another network. If it keeps happening, report it to AtropOS."
 #define BODY_SPAWN "The updater could not be started. Try again later. If it happens " \
 	"again, report it to AtropOS."
+/*
+ * T24, sizes in T18's format. BODY_SPACE: SHORT. SPACE_DETAILS:
+ * NEED, FREE. ESP_DETAILS: ATROPOS_ESP_MIN_BYTES, the ESP's FREE. The
+ * Details items are joined with ATROPOS_BULLET, and the last ends with ".".
+ */
+#define BODY_SPACE "There is not enough free space on the disk for this update. Free up at " \
+	"least %s, for example by emptying the Trash, deleting large files you no " \
+	"longer need or removing apps you no longer use, then try again."
+#define BODY_SPACE_BOOT "The small part of the disk that the computer starts from is too full for " \
+	"the new start-up files in this update. Emptying the Trash or removing " \
+	"apps does not free space there. Copy this text and report it to AtropOS."
+#define SPACE_DETAILS "the update needs about %s, and the disk has %s free"
+#define ESP_DETAILS "the EFI system partition needs %s free and has %s free"
 #define TEXT_CANCELLED "Stopped before it finished. Nothing was changed."
 
 /*
@@ -1402,11 +1826,52 @@ line_is_summary_count (const gchar *line)
 	return FALSE;
 }
 
+/* "expected 0a1b..." or "but got  0a1b...": PREFIX, spaces, at least 32 hex digits. */
+static gboolean
+line_is_checksum (const gchar *line, const gchar *prefix)
+{
+	const gchar *p;
+
+	if (!g_str_has_prefix (line, prefix))
+		return FALSE;
+	p = line + strlen (prefix);
+	while (*p == ' ')
+		p++;
+	if (strlen (p) < 32)
+		return FALSE;
+	for (; *p != '\0'; p++) {
+		if (!g_ascii_isxdigit (*p))
+			return FALSE;
+	}
+	return TRUE;
+}
+
+/*
+ * zypper 1.14.103's checksum prompt (askUserToAcceptWrongDigest) after its
+ * first line, "Digest verification failed for file 'NAME'", which T23
+ * shows: the file's full path in brackets, both checksums, the warning and
+ * how to unblock the file. "Unblock or discard?" is a wrapper.
+ */
+static gboolean
+line_is_digest_prompt (const gchar *line)
+{
+	return (line[0] == '[' && line[1] == '/' && g_str_has_suffix (line, "]") && strchr (line, ' ') == NULL) ||
+		line_is_checksum (line, "expected ") ||
+		line_is_checksum (line, "but got ") ||
+		g_str_has_prefix (line, "Accepting packages with wrong checksums") ||
+		g_str_has_prefix (line, "However if you made certain that the file with checksum") ||
+		g_str_has_prefix (line, "and should be used within this operation") ||
+		g_str_has_prefix (line, "to unblock using this file on your own risk");
+}
+
 /* Download and install progress, the snapshot steps and zypper's preamble. */
 static gboolean
 failure_line_is_noise (const gchar *line)
 {
 	return line_is_step (line) ||
+		/* where run_command left out the middle of a long output */
+		g_str_has_prefix (line, ATROPOS_CUT_HEAD) ||
+		line_is_digest_prompt (line) ||
 		line_is_summary_count (line) ||
 		/* after the reboot list, and atropos-nvidia's autoAgreeWithLicenses */
 		g_str_has_prefix (line, "Note: System reboot required") ||
@@ -1684,8 +2149,9 @@ has_lock (const AtroposLog *log)
 /*
  * Any other signature failure (T11), after has_new_key () and
  * has_bad_file (): libzypp 17.38's "Signature verification failed
- * [3-Signature is OK, but key is not trusted]" and the other results of
- * its package check. Not "Accepting file ... signed with an unknown key",
+ * [3-Signature is OK, but key is not trusted]", the one result of its
+ * package check (RpmDb.cc) that line_is_bad_file does not take, and any
+ * result added later. Not "Accepting file ... signed with an unknown key",
  * which is only printed with --no-gpg-checks.
  */
 static gboolean
@@ -1711,10 +2177,14 @@ has_new_key (const AtroposLog *log)
  * A file that failed its own check with no key question (T23): unsigned,
  * a bad signature, or a checksum that does not match. libzypp 17.38.19:
  * "Digest verification failed for file '%1%'", "Package header is not
- * signed!", "File '%1%' from repository '%2%' is unsigned.", "File is
- * unsigned", "Signature does not verify", "Signature verification failed
+ * signed!", "File '%1%' from repository '%2%' is unsigned.", and the
+ * package check's results "[1-Unknown type of signature]", "[2-Signature
+ * does not verify]", "[5-File does not exist or signature can't be
+ * checked]" and "[6-File is unsigned]"; "Signature verification failed
  * for file '%1%' from repository '%2%'."; zypper 1.14.103: "Package %s
- * seems to be corrupted during transfer."
+ * seems to be corrupted during transfer."; rpm 4.20 while installing:
+ * "package %s does not verify: %s" (a payload digest, with pkg_gpgcheck
+ * off). The key's results 3 and 4 are T11.
  */
 static gboolean
 line_is_bad_file (const gchar *lower)
@@ -1724,6 +2194,9 @@ line_is_bad_file (const gchar *lower)
 		strstr (lower, "is not signed") != NULL ||
 		strstr (lower, "is unsigned") != NULL ||
 		strstr (lower, "signature does not verify") != NULL ||
+		strstr (lower, "unknown type of signature") != NULL ||
+		strstr (lower, "signature can't be checked") != NULL ||
+		strstr (lower, " does not verify: ") != NULL ||
 		/* a known key, a signature that does not match the file */
 		strstr (lower, "signature verification failed for file") != NULL;
 }
@@ -2428,19 +2901,30 @@ dep_problem_text (const AtroposLog *log, const gchar *lead)
 	return compose (lead, all_orphans ? BODY_ORPHAN : BODY_DEP, items, "", "");
 }
 
-/* T23: the first line that names the failed check. */
+/*
+ * T23: the first line that names the failed check. zypper's question
+ * repeats it ("... from repository 'x'. Continue? [yes/no] (no): no"), so
+ * a line without the question comes first when there is one.
+ */
 static gchar *
 bad_file_text (const AtroposLog *log, const gchar *lead)
 {
 	GPtrArray *items = rows_new ();
+	const gchar *first = NULL;
 	guint i;
 
 	for (i = 0; i < log->lines->len; i++) {
-		if (line_is_bad_file (LOG_LOWER (log, i))) {
-			g_ptr_array_add (items, item_new (LOG_LINE (log, i)));
+		if (!line_is_bad_file (LOG_LOWER (log, i)))
+			continue;
+		if (first == NULL)
+			first = LOG_LINE (log, i);
+		if (strstr (LOG_LINE (log, i), "? [") == NULL) {
+			first = LOG_LINE (log, i);
 			break;
 		}
 	}
+	if (first != NULL)
+		g_ptr_array_add (items, item_new (first));
 	return compose (lead, BODY_BAD_FILE, items, "", "");
 }
 
@@ -2766,16 +3250,18 @@ fail_command (PkBackendJob *job, const AtroposRun *run)
  * At login the notifier checks before the network is up, and zypper
  * fails in under a second. Wait for a route first. If the monitor still
  * says offline, try anyway: it can be wrong behind some VPN and static
- * setups, and zypper gives the real answer.
+ * setups, and zypper gives the real answer. The wait is part of the
+ * check's limit: it ends at DEADLINE too.
  */
 static void
-wait_for_network (PkBackendJob *job, PkBackend *backend)
+wait_for_network (PkBackendJob *job, PkBackend *backend, gint64 deadline)
 {
-	gint64 until = g_get_monotonic_time () + ATROPOS_NETWORK_WAIT_SECS * ATROPOS_SECOND_US;
+	gint64 until = MIN (g_get_monotonic_time () + ATROPOS_NETWORK_WAIT_SECS * ATROPOS_SECOND_US, deadline);
+	gint64 now;
 
-	while (!pk_backend_is_online (backend) && g_get_monotonic_time () < until &&
+	while (!pk_backend_is_online (backend) && (now = g_get_monotonic_time ()) < until &&
 	       !pk_backend_job_is_cancelled (job))
-		g_usleep (ATROPOS_SECOND_US / 2);
+		g_usleep ((gulong) MIN (ATROPOS_SECOND_US / 2, until - now));
 }
 
 /* T12: the servers did not answer. The last reason line is the one detail. */
@@ -2798,7 +3284,9 @@ unreachable_text (const AtroposLog *log)
 /*
  * A check that cannot reach the servers says so in one sentence. zypper's
  * text about mirrors and repository aliases does not help someone whose
- * Wi-Fi is off.
+ * Wi-Fi is off. While the network monitor says offline, a reason the log
+ * names (a key, a file that failed its check, a lock, ...) still comes
+ * first: zypper may have reached the servers all the same.
  */
 static void
 fail_check (PkBackendJob *job, PkBackend *backend, const AtroposRun *run)
@@ -2806,6 +3294,7 @@ fail_check (PkBackendJob *job, PkBackend *backend, const AtroposRun *run)
 	AtroposLog *log;
 	gchar *raw;
 	PkErrorEnum code;
+	gboolean online;
 
 	if (run->cancelled || run->error != NULL) {
 		fail_command (job, run);
@@ -2826,11 +3315,12 @@ fail_check (PkBackendJob *job, PkBackend *backend, const AtroposRun *run)
 	raw = command_log (run);
 	log = log_parse (raw);
 	code = log_error_code (log, run->exit_code);
-	if (!pk_backend_is_online (backend)) {
+	online = pk_backend_is_online (backend);
+	if (!online && log_reason (log, run->exit_code) == REASON_OTHER) {
 		fail_job (job, PK_ERROR_ENUM_NO_NETWORK,
 			  "Could not check for updates because this computer is not "
 			  "connected to the internet. Connect to a network and check again.");
-	} else if (code == PK_ERROR_ENUM_NO_NETWORK || code == PK_ERROR_ENUM_REPO_NOT_AVAILABLE) {
+	} else if (online && (code == PK_ERROR_ENUM_NO_NETWORK || code == PK_ERROR_ENUM_REPO_NOT_AVAILABLE)) {
 		gchar *text = unreachable_text (log);
 
 		fail_job (job, code, text);
@@ -2843,10 +3333,32 @@ fail_check (PkBackendJob *job, PkBackend *backend, const AtroposRun *run)
 }
 
 /*
+ * A check command gets the whole seconds left before DEADLINE. With 1 s or
+ * less left it does not start, because run_command reads 0 as no limit:
+ * RUN then reads as a command that stopped at the limit, and fail_check
+ * sends T12's time-out text.
+ */
+static gboolean
+run_check (PkBackendJob *job, gchar **argv, AtroposRun *run, gint64 deadline)
+{
+	gint64 left = deadline - g_get_monotonic_time ();
+
+	if (left <= G_USEC_PER_SEC) {
+		memset (run, 0, sizeof *run);
+		run->exit_code = -1;
+		run->timed_out = TRUE;
+		return FALSE;
+	}
+	return run_command (job, argv, run, (guint) MIN (left / G_USEC_PER_SEC, (gint64) G_MAXUINT), NULL);
+}
+
+/*
  * A check is zypper dup --dry-run with the options transactional-update
  * dup gives zypper. No --auto-agree-with-licenses: transactional-update
  * never passes it, so a license that needs a yes is refused here, before
  * the person clicks Update All. -y is a command option on zypper 1.14.
+ * Such a dry run exits 4 after a complete summary: only a run that
+ * succeeded is parsed and cached.
  *
  * So the dry run catches wrong options, licenses and every problem the
  * solver sees. It cannot catch what only installing shows: two packages
@@ -2854,10 +3366,14 @@ fail_check (PkBackendJob *job, PkBackend *backend, const AtroposRun *run)
  * through tukit's bind mount), an EFI system partition without space, or
  * repository metadata that changed between the check and the update. A
  * check that passes does not promise that the update will.
+ *
+ * Discover has no Cancel while it checks, so the whole check, the network
+ * wait included, has one limit.
  */
 static gboolean
 collect_updates (PkBackendJob *job, PkBackend *backend, GPtrArray **pkgs_out)
 {
+	gint64 check_deadline = g_get_monotonic_time () + (gint64) ATROPOS_CHECK_TIMEOUT_SECS * ATROPOS_SECOND_US;
 	AtroposRun refresh;
 	AtroposRun dup;
 	gchar *refresh_argv[] = {
@@ -2871,18 +3387,20 @@ collect_updates (PkBackendJob *job, PkBackend *backend, GPtrArray **pkgs_out)
 	};
 	gchar *parse_error = NULL;
 	guint64 download_size = 0;
+	guint64 installed_size = 0;
+	GPtrArray *vendors = NULL;
 	GPtrArray *pkgs;
 
 	pk_backend_job_set_status (job, PK_STATUS_ENUM_REFRESH_CACHE);
 	/* The wait can take 45 seconds. Clients other than Discover can cancel it. */
 	pk_backend_job_set_allow_cancel (job, TRUE);
-	wait_for_network (job, backend);
+	wait_for_network (job, backend, check_deadline);
 	if (pk_backend_job_is_cancelled (job)) {
 		fail_job (job, PK_ERROR_ENUM_TRANSACTION_CANCELLED,
 			  "Stopped before it finished. Nothing was changed.");
 		return FALSE;
 	}
-	if (!run_command (job, refresh_argv, &refresh, ATROPOS_CHECK_TIMEOUT_SECS, NULL)) {
+	if (!run_check (job, refresh_argv, &refresh, check_deadline)) {
 		fail_check (job, backend, &refresh);
 		atropos_run_clear (&refresh);
 		return FALSE;
@@ -2890,7 +3408,7 @@ collect_updates (PkBackendJob *job, PkBackend *backend, GPtrArray **pkgs_out)
 	atropos_run_clear (&refresh);
 
 	pk_backend_job_set_status (job, PK_STATUS_ENUM_QUERY);
-	if (!run_command (job, dup_argv, &dup, ATROPOS_CHECK_TIMEOUT_SECS, NULL)) {
+	if (!run_check (job, dup_argv, &dup, check_deadline)) {
 		/* The dry run refreshes the openSUSE service, so it can stall too. */
 		if (dup.timed_out)
 			fail_check (job, backend, &dup);
@@ -2901,7 +3419,8 @@ collect_updates (PkBackendJob *job, PkBackend *backend, GPtrArray **pkgs_out)
 	}
 
 	/* stdout only. stderr is a warning or a later failure, not XML. */
-	pkgs = parse_zypper_xml (dup.output != NULL ? dup.output : "", &parse_error, &download_size);
+	pkgs = parse_dry_run (dup.output != NULL ? dup.output : "", &parse_error, &download_size,
+			      &installed_size, &vendors);
 	atropos_run_clear (&dup);
 	if (pkgs == NULL) {
 		/* GMarkup's "Error on line ...": T7 with the parser's message. */
@@ -2925,12 +3444,185 @@ collect_updates (PkBackendJob *job, PkBackend *backend, GPtrArray **pkgs_out)
 		log_free (log);
 		g_free (parse_error);
 		g_ptr_array_free (pkgs, TRUE);
+		g_ptr_array_free (vendors, TRUE);
 		return FALSE;
 	}
 	write_cache (pkgs);
-	write_download_size (download_size);
+	write_download_size (download_size, installed_size);
+	write_vendors (vendors);
+	g_ptr_array_free (vendors, TRUE);
 	*pkgs_out = pkgs;
 	return TRUE;
+}
+
+static guint64
+size_add (guint64 a, guint64 b)
+{
+	return a > G_MAXUINT64 - b ? G_MAXUINT64 : a + b;
+}
+
+/*
+ * BYTES in T18's format (g_format_size_full, IEC units), rounded up to the
+ * next value that format shows (one decimal of its unit), so that T24's
+ * SHORT never shows less than is missing.
+ */
+static gchar *
+size_text_up (guint64 bytes)
+{
+	guint64 unit = 1024;
+	guint64 tenths;
+	guint64 up = bytes;
+
+	if (bytes >= unit) {
+		while (unit <= G_MAXUINT64 / 1024 && bytes >= unit * 1024)
+			unit *= 1024;
+		tenths = bytes / unit * 10 + ((bytes % unit) * 10 + unit - 1) / unit;
+		up = tenths / 10 > G_MAXUINT64 / unit ? G_MAXUINT64 :
+			size_add (tenths / 10 * unit, ((tenths % 10) * unit + 9) / 10);
+	}
+	return g_format_size_full (up, G_FORMAT_SIZE_IEC_UNITS);
+}
+
+/*
+ * BYTES in T18's format, rounded down to the value that format shows (one
+ * decimal of its unit), so that T24's FREE never shows more than there is:
+ * an ESP one byte below 32 MiB reads "has 31.9 MiB free", not "32.0 MiB".
+ */
+static gchar *
+size_text_down (guint64 bytes)
+{
+	guint64 unit = 1024;
+	guint64 tenths;
+	guint64 down = bytes;
+
+	if (bytes >= unit) {
+		while (unit <= G_MAXUINT64 / 1024 && bytes >= unit * 1024)
+			unit *= 1024;
+		tenths = bytes / unit * 10 + (bytes % unit) * 10 / unit;
+		down = size_add (tenths / 10 * unit, ((tenths % 10) * unit + 9) / 10);
+	}
+	return g_format_size_full (down, G_FORMAT_SIZE_IEC_UNITS);
+}
+
+/*
+ * The EFI system partition: the vfat file system at /efi, /boot or
+ * /boot/efi, the first of these in bootctl's order. For each, the last
+ * mountinfo entry with that mount point is what a path there reaches, and it
+ * counts only as vfat. So an autofs entry there does not count, and statvfs
+ * never starts that mount from the job thread. Mount points with a space are
+ * escaped (\040), so no field holds one. Other vfat file systems, such as
+ * USB sticks under /run/media, never count. NULL: no ESP, or mountinfo could
+ * not be read.
+ */
+static const gchar *
+esp_mount_point (void)
+{
+	static const gchar *const points[] = { "/efi", "/boot", "/boot/efi" };
+	gboolean vfat[G_N_ELEMENTS (points)] = { FALSE };
+	gchar *text = NULL;
+	gchar **lines;
+
+	if (!g_file_get_contents (atropos_path (ATROPOS_MOUNTINFO), &text, NULL, NULL))
+		return NULL;
+	lines = g_strsplit (text, "\n", -1);
+	g_free (text);
+	for (guint i = 0; lines[i] != NULL; i++) {
+		/* ID, parent, major:minor, root, mount point, options, optional fields, "-", type, source, options */
+		gchar **fields = g_strsplit (lines[i], " ", -1);
+		guint n = g_strv_length (fields);
+		guint sep = 6;
+
+		while (sep < n && strcmp (fields[sep], "-") != 0)
+			sep++;
+		for (guint p = 0; sep + 1 < n && p < G_N_ELEMENTS (points); p++) {
+			if (strcmp (fields[4], points[p]) == 0)
+				vfat[p] = strcmp (fields[sep + 1], "vfat") == 0;
+		}
+		g_strfreev (fields);
+	}
+	g_strfreev (lines);
+	for (guint p = 0; p < G_N_ELEMENTS (points); p++) {
+		if (vfat[p])
+			return points[p];
+	}
+	return NULL;
+}
+
+/*
+ * Free space before Update All. TRUE: go on. FALSE: the job has failed with
+ * T24 and NO_SPACE_ON_DEVICE, and nothing was started. update_thread calls
+ * it once, before transactional-update runs.
+ *
+ * The root needs the last check's download, half its installed size and
+ * ATROPOS_SPACE_MARGIN_BYTES; without a cached size, the margin alone. It
+ * refuses nothing it cannot measure: a failed statvfs, or a need larger
+ * than the whole file system (a wrong size from a repository must not block
+ * every update). The ESP needs ATROPOS_ESP_MIN_BYTES for every update;
+ * without an ESP, or when it cannot be measured, it is not checked. Both
+ * only read.
+ */
+#ifdef ATROPOS_PK_TEST
+static gboolean atropos_test_space_refuse;
+#endif
+static gboolean
+space_check (PkBackendJob *job, const gchar *package_id)
+{
+	guint64 need;
+	guint64 avail = 0;
+	guint64 total = 0;
+	guint64 esp_avail = 0;
+	guint64 esp_total = 0;
+	const gchar *esp;
+	gboolean root_short;
+	gboolean esp_short;
+	gchar *text;
+
+	(void) package_id;
+#ifdef ATROPOS_PK_TEST
+	if (atropos_test_space_refuse) {
+		text = g_strdup_printf (LEAD_UPDATE " " BODY_SPACE " Details: " SPACE_DETAILS
+					ATROPOS_BULLET ESP_DETAILS ".", "2.2 GiB", "3.3 GiB", "1.1 GiB",
+					"32.0 MiB", "20.0 MiB");
+
+		fail_job (job, PK_ERROR_ENUM_NO_SPACE_ON_DEVICE, text);
+		g_free (text);
+		return FALSE;
+	}
+#endif
+	need = size_add (size_add (read_download_size (), read_installed_size () / 2), ATROPOS_SPACE_MARGIN_BYTES);
+	root_short = atropos_fs_space ("/", &avail, &total) && need <= total && avail < need;
+	esp = esp_mount_point ();
+	esp_short = esp != NULL && atropos_fs_space (esp, &esp_avail, &esp_total) &&
+		esp_avail < ATROPOS_ESP_MIN_BYTES;
+	if (!root_short && !esp_short)
+		return TRUE;
+
+	{
+		gchar *short_text = size_text_up (need - (root_short ? avail : 0));
+		gchar *need_text = g_format_size_full (need, G_FORMAT_SIZE_IEC_UNITS);
+		gchar *free_text = size_text_down (avail);
+		gchar *esp_min_text = g_format_size_full (ATROPOS_ESP_MIN_BYTES, G_FORMAT_SIZE_IEC_UNITS);
+		gchar *esp_free_text = size_text_down (esp_avail);
+
+		if (root_short && esp_short)
+			text = g_strdup_printf (LEAD_UPDATE " " BODY_SPACE " Details: " SPACE_DETAILS
+						ATROPOS_BULLET ESP_DETAILS ".", short_text, need_text, free_text,
+						esp_min_text, esp_free_text);
+		else if (root_short)
+			text = g_strdup_printf (LEAD_UPDATE " " BODY_SPACE " Details: " SPACE_DETAILS ".",
+						short_text, need_text, free_text);
+		else
+			text = g_strdup_printf (LEAD_UPDATE " " BODY_SPACE_BOOT " Details: " ESP_DETAILS ".",
+						esp_min_text, esp_free_text);
+		g_free (short_text);
+		g_free (need_text);
+		g_free (free_text);
+		g_free (esp_min_text);
+		g_free (esp_free_text);
+	}
+	fail_job (job, PK_ERROR_ENUM_NO_SPACE_ON_DEVICE, text);
+	g_free (text);
+	return FALSE;
 }
 
 typedef struct {
@@ -3308,61 +4000,184 @@ pk_backend_refresh_cache (PkBackend *backend, PkBackendJob *job, gboolean force)
 }
 
 /*
- * The row's details page. Discover shows the description as rich text in
- * one paragraph, so it is plain sentences: one per section of the dup,
- * "Updated: a 1-1, b 2-1." The names and editions passed atropos_field
- * when the list was made; the whole text passes atropos_display_text again
- * because it is read back from a file.
+ * T19's longest text. The test build can make it shorter, so that a cut is
+ * easy to check by eye.
+ */
+#define ATROPOS_DESCRIPTION_MAX 4000
+#ifdef ATROPOS_PK_TEST
+static gsize atropos_test_description_max = ATROPOS_DESCRIPTION_MAX;
+#undef ATROPOS_DESCRIPTION_MAX
+#define ATROPOS_DESCRIPTION_MAX atropos_test_description_max
+#endif
+#define ATROPOS_DESCRIPTION_INTRO "AtropOS installs these updates into a new copy of the system. " \
+	"The system you are using now does not change; the updates take " \
+	"effect the next time you restart the computer."
+
+/* T19's sections, in their order: the cache's section and its word. */
+static const gchar *const atropos_sections[][2] = {
+	{ "upgrade", "Updated" },
+	{ "install", "New" },
+	{ "remove", "Removed" },
+	{ "downgrade", "Older version" },
+	{ "reinstall", "Reinstalled" },
+};
+
+/* " and N more." after a cut, or the "." that ends a section. */
+static gsize
+more_len (guint n)
+{
+	gchar *more;
+	gsize len;
+
+	if (n == 0)
+		return 1;
+	more = g_strdup_printf (" and %u more.", n);
+	len = strlen (more);
+	g_free (more);
+	return len;
+}
+
+/*
+ * The vendor sentence: at most ATROPOS_VENDOR_NAMES_MAX names, then
+ * " and N more.". "" without a vendor change. The names passed
+ * vendors_add.
  */
 static gchar *
-bundle_description (GPtrArray *pkgs)
+vendor_sentence (GPtrArray *vendors)
 {
-	static const gchar *const sections[][2] = {
-		{ "upgrade", "Updated" },
-		{ "install", "New" },
-		{ "remove", "Removed" },
-		{ "downgrade", "Older version" },
-		{ "reinstall", "Reinstalled" },
-	};
-	GString *desc;
-	gchar *shown;
-	guint s;
-	guint j;
+	GString *text;
+	guint shown;
 
-	desc = g_string_new ("AtropOS installs these updates into a new copy of the system. "
-			     "The system you are using now does not change; the updates take "
-			     "effect the next time you restart the computer.");
-	for (s = 0; pkgs != NULL && s < G_N_ELEMENTS (sections); s++) {
+	if (vendors == NULL || vendors->len == 0)
+		return g_strdup ("");
+	text = g_string_new (" " ATROPOS_VENDOR_HEAD ": ");
+	shown = MIN (vendors->len, ATROPOS_VENDOR_NAMES_MAX);
+	for (guint i = 0; i < shown; i++) {
+		if (i > 0)
+			g_string_append (text, ", ");
+		g_string_append (text, g_ptr_array_index (vendors, i));
+	}
+	if (vendors->len > shown)
+		g_string_append_printf (text, " and %u more.", vendors->len - shown);
+	else
+		g_string_append_c (text, '.');
+	return g_string_free (text, FALSE);
+}
+
+/*
+ * Appends the package sections, "Updated: a 1-1, b 2-1.", to DESC. MAX 0:
+ * all of them. Otherwise DESC stays within MAX bytes: the section where an
+ * entry does not fit ends after its last whole entry with " and N more."
+ * (N counts every package left out, of all sections), and the sections
+ * after it are left out. FALSE: not even the first entry fits.
+ */
+static gboolean
+bundle_sections (GString *desc, GPtrArray *pkgs, gsize max)
+{
+	guint total = 0;
+	guint shown = 0;
+	gboolean open = FALSE;	/* a section has entries and waits for its "." */
+
+	for (guint s = 0; s < G_N_ELEMENTS (atropos_sections); s++) {
+		for (guint j = 0; j < pkgs->len; j++)
+			total += g_strcmp0 (((AtroposPkg *) g_ptr_array_index (pkgs, j))->section,
+					    atropos_sections[s][0]) == 0;
+	}
+	for (guint s = 0; s < G_N_ELEMENTS (atropos_sections); s++) {
 		gboolean first = TRUE;
 
-		for (j = 0; j < pkgs->len; j++) {
+		for (guint j = 0; j < pkgs->len; j++) {
 			AtroposPkg *pkg = g_ptr_array_index (pkgs, j);
+			gchar *raw;
+			gchar *entry;
+			gsize len;
 
-			if (g_strcmp0 (pkg->section, sections[s][0]) != 0)
+			if (g_strcmp0 (pkg->section, atropos_sections[s][0]) != 0)
 				continue;
+			/* Read back from a file, so shown as text again. */
+			raw = g_strdup_printf ("%s %s", pkg->name, pkg->edition);
+			entry = atropos_display_text (raw, 0);
+			g_free (raw);
+			len = (open && first ? 1 : 0) + (first ? strlen (atropos_sections[s][1]) + 3 : 2) +
+				strlen (entry);
+			if (max > 0 && desc->len + len + more_len (total - shown - 1) > max) {
+				g_free (entry);
+				if (shown == 0)
+					return FALSE;
+				g_string_append_printf (desc, " and %u more.", total - shown);
+				return TRUE;
+			}
+			if (open && first)
+				g_string_append_c (desc, '.');
 			if (first)
-				g_string_append_printf (desc, " %s: ", sections[s][1]);
+				g_string_append_printf (desc, " %s: ", atropos_sections[s][1]);
 			else
 				g_string_append (desc, ", ");
-			g_string_append_printf (desc, "%s %s", pkg->name, pkg->edition);
+			g_string_append (desc, entry);
+			g_free (entry);
+			open = TRUE;
 			first = FALSE;
+			shown++;
 		}
-		if (!first)
-			g_string_append_c (desc, '.');
 	}
-	shown = atropos_display_text (desc->str, 0);
+	if (open)
+		g_string_append_c (desc, '.');
+	return TRUE;
+}
+
+/*
+ * The row's details page (T19). Discover shows the description as rich
+ * text in one paragraph, so it is plain sentences: the vendor sentence
+ * first, then one per section of the dup. At most ATROPOS_DESCRIPTION_MAX
+ * bytes; the vendor sentence is always whole. The names and editions
+ * passed atropos_field when the list was made, and pass
+ * atropos_display_text again because they are read back from a file.
+ */
+static gchar *
+bundle_description (GPtrArray *pkgs, GPtrArray *vendors)
+{
+	GString *desc = g_string_new (ATROPOS_DESCRIPTION_INTRO);
+	GString *full;
+	gchar *vendor;
+	gchar *shown;
+
+	if (pkgs == NULL || pkgs->len == 0)
+		return g_string_free (desc, FALSE);
+	vendor = vendor_sentence (vendors);
+	g_string_append (desc, vendor);
+	g_free (vendor);
+	full = g_string_new (desc->str);
+	bundle_sections (full, pkgs, 0);
+	if (full->len <= ATROPOS_DESCRIPTION_MAX) {
+		g_string_free (desc, TRUE);
+		return g_string_free (full, FALSE);
+	}
+	if (bundle_sections (desc, pkgs, ATROPOS_DESCRIPTION_MAX)) {
+		g_string_free (full, TRUE);
+		return g_string_free (desc, FALSE);
+	}
+	/* Not even one entry fits (a name of kilobytes): cut the whole text. */
+	shown = atropos_display_text (full->str, ATROPOS_DESCRIPTION_MAX);
+	g_string_free (full, TRUE);
 	g_string_free (desc, TRUE);
 	return shown;
 }
 
+/*
+ * The license stays "unknown": Discover shows every other value in orange
+ * too, and calls a non-SPDX one not free. The URL is the only link Discover
+ * then shows, in its help for "unknown".
+ */
 void
 pk_backend_get_details (PkBackend *backend, PkBackendJob *job, gchar **package_ids)
 {
 	GPtrArray *pkgs;
+	GPtrArray *vendors;
 	guint i;
 
 	(void) backend;
 	pkgs = read_cache ();
+	vendors = read_vendors ();
 	for (i = 0; package_ids != NULL && package_ids[i] != NULL; i++) {
 		gchar **parts = pk_package_id_split (package_ids[i]);
 		const gchar *summary = "System update";
@@ -3374,7 +4189,7 @@ pk_backend_get_details (PkBackend *backend, PkBackendJob *job, gchar **package_i
 			gchar *bundle_text = NULL;
 			const gchar *shown = "System updates";
 
-			desc = bundle_description (pkgs);
+			desc = bundle_description (pkgs, vendors);
 			if (pkgs != NULL && pkgs->len > 0) {
 				bundle_text = bundle_summary (pkgs->len, download_size);
 				shown = bundle_text;
@@ -3385,7 +4200,7 @@ pk_backend_get_details (PkBackend *backend, PkBackendJob *job, gchar **package_i
 			 * download, so that total is what the column shows.
 			 */
 			pk_backend_job_details (job, package_ids[i], shown, "unknown",
-						PK_GROUP_ENUM_UNKNOWN, desc, NULL,
+						PK_GROUP_ENUM_UNKNOWN, desc, ATROPOS_DETAILS_URL,
 						(gulong) download_size, download_size);
 			g_free (desc);
 			g_free (bundle_text);
@@ -3404,11 +4219,12 @@ pk_backend_get_details (PkBackend *backend, PkBackendJob *job, gchar **package_i
 		pk_backend_job_details (job, package_ids[i], summary, "unknown",
 					PK_GROUP_ENUM_UNKNOWN,
 					"Part of the system updates. Takes effect after the next restart.",
-					NULL, 0, 0);
+					ATROPOS_DETAILS_URL, 0, 0);
 		g_strfreev (parts);
 	}
 	if (pkgs != NULL)
 		g_ptr_array_free (pkgs, TRUE);
+	g_ptr_array_free (vendors, TRUE);
 	pk_backend_job_set_status (job, PK_STATUS_ENUM_FINISHED);
 	pk_backend_job_finished (job);
 }
@@ -3753,6 +4569,11 @@ update_thread (PkBackendJob *job, GVariant *params, gpointer user_data)
 				"Installing the update into a new snapshot");
 	/* Download and Update follow from the output. See "Update progress". */
 	pk_backend_job_set_status (job, PK_STATUS_ENUM_SETUP);
+	/* Before anything runs: refuse when the space is clearly too little. */
+	if (!space_check (job, package_id)) {
+		g_free (owned_id);
+		return;
+	}
 	if (!run_command (job, argv, &dup, 0, package_id)) {
 		fail_command (job, &dup);
 		atropos_run_clear (&dup);
@@ -3842,6 +4663,8 @@ static gchar *test_package_summary;
 static gchar *test_details_id;		/* the last Details signal */
 static gchar *test_details_summary;
 static gchar *test_details_text;
+static gchar *test_details_license;
+static gchar *test_details_url;
 static gulong test_details_size;
 static gchar *test_update_text;		/* the last UpdateDetail signal */
 static gchar *test_update_changelog;
@@ -3874,10 +4697,12 @@ pk_backend_job_package (PkBackendJob *job, PkInfoEnum info, const gchar *package
 void
 pk_backend_job_details (PkBackendJob *job, const gchar *package_id, const gchar *summary, const gchar *license, PkGroupEnum group, const gchar *description, const gchar *url, gulong size, guint64 download_size)
 {
-	(void) job; (void) license; (void) group; (void) url; (void) download_size;
+	(void) job; (void) group; (void) download_size;
 	test_set (&test_details_id, package_id);
 	test_set (&test_details_summary, summary);
 	test_set (&test_details_text, description);
+	test_set (&test_details_license, license);
+	test_set (&test_details_url, url);
 	test_details_size = size;
 }
 void
@@ -3976,6 +4801,8 @@ test_reset (void)
 	g_clear_pointer (&test_details_id, g_free);
 	g_clear_pointer (&test_details_summary, g_free);
 	g_clear_pointer (&test_details_text, g_free);
+	g_clear_pointer (&test_details_license, g_free);
+	g_clear_pointer (&test_details_url, g_free);
 	test_details_size = 0;
 	g_clear_pointer (&test_update_text, g_free);
 	g_clear_pointer (&test_update_changelog, g_free);
@@ -4893,6 +5720,307 @@ runner_update_thread (void)
 	return TRUE;
 }
 
+/* STREAM's text after INPUT, given in pieces of STEP bytes. */
+static gchar *
+runner_stream (gsize head, gsize tail, const gchar *input, gsize step)
+{
+	AtroposStream s;
+	gsize len = strlen (input);
+	gsize at;
+
+	stream_init (&s, head, tail);
+	for (at = 0; at < len; at += step)
+		stream_add (&s, input + at, MIN (step, len - at));
+	return stream_finish (&s);
+}
+
+/* What the stream keeps: head and tail at line ends, one cut line, and the XML form (no tail). */
+static gboolean
+runner_stream_cuts (void)
+{
+	static const struct {
+		gsize head, tail, step;
+		const gchar *input;
+		const gchar *kept;
+	} cases[] = {
+		/* fits: whole, without a cut line */
+		{ 16, 32, 7, "line1\nline2\nno newline", "line1\nline2\nno newline" },
+		{ 16, 32, 5, "aaaa\nbbbb\ncccc\ndddd\neeee\nffff\ngggg\nhhhh\niiii\n",
+		  "aaaa\nbbbb\ncccc\ndddd\neeee\nffff\ngggg\nhhhh\niiii\n" },
+		/* the head ends at its last newline, the tail starts after its first */
+		{ 16, 32, 7, "aaaa\nbbbb\ncccc\ndddd\neeee\nffff\ngggg\nhhhh\niiii\njjjj\n",
+		  "aaaa\nbbbb\ncccc\n[atropos-packagekit left out 5 bytes of output here]\n"
+		  "eeee\nffff\ngggg\nhhhh\niiii\njjjj\n" },
+		/* a tail that starts at a line start keeps that line */
+		{ 15, 30, 3, "aaaa\nbbbb\ncccc\ndddd\neeee\nffff\ngggg\nhhhh\niiii\njjjj\n",
+		  "aaaa\nbbbb\ncccc\n[atropos-packagekit left out 5 bytes of output here]\n"
+		  "eeee\nffff\ngggg\nhhhh\niiii\njjjj\n" },
+		/* no newline in the head, none in the tail */
+		{ 16, 32, 7, "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\nend\n",
+		  "[atropos-packagekit left out 63 bytes of output here]\nend\n" },
+		{ 16, 32, 7, "abc\nxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+		  "abc\n[atropos-packagekit left out 72 bytes of output here]\n" },
+		/* the dry run's form: the head alone, a cut line at its end */
+		{ 16, 0, 7, "<a>\n<b>\n<c>\n<d>\n", "<a>\n<b>\n<c>\n<d>\n" },
+		{ 16, 0, 7, "<a>\n<b>\n<c>\n<d>\n<e>\n</s>\n",
+		  "<a>\n<b>\n<c>\n<d>\n[atropos-packagekit left out 9 bytes of output here]\n" },
+		{ 16, 0, 3, "<a>\n<b>\n<c>\n<dd>\n<e>\n",
+		  "<a>\n<b>\n<c>\n[atropos-packagekit left out 9 bytes of output here]\n" },
+	};
+	GString *lines = g_string_new (NULL);
+	GString *want = g_string_new (NULL);
+	gchar *kept;
+	guint i;
+
+	for (i = 0; i < G_N_ELEMENTS (cases); i++) {
+		kept = runner_stream (cases[i].head, cases[i].tail, cases[i].input, cases[i].step);
+		RUNNER_CHECK (g_strcmp0 (kept, cases[i].kept) == 0, "stream case %u kept \"%s\"", i, kept);
+		g_free (kept);
+	}
+	/* Many cuts back of the tail, in pieces that do not meet the lines. */
+	for (i = 0; i < 1000; i++)
+		g_string_append_printf (lines, "%03u\n", i % 1000);
+	g_string_append (want, "000\n001\n002\n003\n[atropos-packagekit left out 3952 bytes of output here]\n");
+	for (i = 992; i < 1000; i++)
+		g_string_append_printf (want, "%03u\n", i);
+	for (gsize step = 1; step <= 13; step += 3) {
+		kept = runner_stream (16, 32, lines->str, step);
+		RUNNER_CHECK (g_strcmp0 (kept, want->str) == 0, "1000 lines in pieces of %zu kept \"%s\"", step, kept);
+		g_free (kept);
+	}
+	g_string_free (lines, TRUE);
+	g_string_free (want, TRUE);
+	/* The real limits. */
+	RUNNER_CHECK (ATROPOS_OUTPUT_HEAD == 64 * 1024 && ATROPOS_OUTPUT_TAIL == 256 * 1024 &&
+		      ATROPOS_XML_MAX == 16 * 1024 * 1024 && ATROPOS_LINE_MAX == 4096,
+		      "the output limits changed");
+	return TRUE;
+}
+
+/* note_output keeps at most ATROPOS_LINE_MAX bytes of a line, however long it is. */
+static gboolean
+runner_line_cap (void)
+{
+	GString *line = g_string_new (NULL);
+	gchar chunk[4096];
+	AtroposRun run;
+	guint i;
+
+	memset (&run, 0, sizeof run);
+	run.item_id = RUNNER_ID;
+	memset (chunk, 'x', sizeof chunk - 1);
+	chunk[sizeof chunk - 1] = '\0';
+	test_reset ();
+	/* 8 MB without a newline. */
+	for (i = 0; i < 2049; i++) {
+		note_output (NULL, &run, line, chunk, FALSE);
+		RUNNER_CHECK (line->len <= ATROPOS_LINE_MAX, "line buffer at %zu bytes after %u pieces", line->len, i + 1);
+	}
+	RUNNER_CHECK (line->len == ATROPOS_LINE_MAX, "line buffer at %zu bytes", line->len);
+	/* The line ends; the next one starts empty and is read as before. */
+	note_output (NULL, &run, line, "xyz\nID: 5\n( 1/2) Installing: a-1-1.x86_64 [..done]\npart", FALSE);
+	RUNNER_CHECK (g_strcmp0 (line->str, "part") == 0 && test_item == 72 && test_status == PK_STATUS_ENUM_UPDATE,
+		      "after the long line: buffer \"%s\", row %u", line->str, test_item);
+	note_output (NULL, &run, line, NULL, TRUE);
+	RUNNER_CHECK (line->len == 0, "flush left %zu bytes", line->len);
+	g_string_free (line, TRUE);
+	return TRUE;
+}
+
+/*
+ * Once Cancel counts, the output read while the run stops sends no status
+ * and no progress; PackageKit shows its own Cancel status. After zypper has
+ * returned, Cancel is ignored and the update goes on.
+ */
+static gboolean
+runner_cancel_status (void)
+{
+	GString *line = g_string_new (NULL);
+	AtroposRun run;
+	guint calls;
+
+	test_reset ();
+	memset (&run, 0, sizeof run);
+	run.item_id = RUNNER_ID;
+	advance (NULL, &run, 1);
+	note_output (NULL, &run, line, "ID: 5\n", FALSE);
+	test_cancelled = TRUE;
+	test_status = PK_STATUS_ENUM_CANCEL;
+	calls = test_item_calls;
+	note_output (NULL, &run, line, "Executing `zypper -R /tmp/x dup`:\nReading installed packages...\n"
+		     "Computing distribution upgrade...\n2 packages to upgrade.\n"
+		     "Continue? [y/n/v/...? shows all options] (y): y\n"
+		     "Retrieving: a-1-1.x86_64 (repo-oss) (1/2), 1 KiB\n"
+		     "( 1/2) Installing: a-1-1.x86_64 [..done]\n", FALSE);
+	RUNNER_CHECK (test_status == PK_STATUS_ENUM_CANCEL && test_item_calls == calls && test_item == 3 &&
+		      test_percentage == 6 && run.phase == ATROPOS_PHASE_PREPARE,
+		      "after Cancel: status %s, %u progress calls, row %u, percentage %u",
+		      pk_status_enum_to_string (test_status), test_item_calls - calls, test_item, test_percentage);
+	/* zypper returned before run_command stopped it: Cancel no longer counts. */
+	note_output (NULL, &run, line, "Application returned with exit status 0.\n"
+		     "New default snapshot is #5 (/.snapshots/5/snapshot).\n", FALSE);
+	RUNNER_CHECK (run.committed && test_status == PK_STATUS_ENUM_COMMIT && !test_allow_cancel,
+		      "after the commit: status %s", pk_status_enum_to_string (test_status));
+	g_string_free (line, TRUE);
+
+	/* The whole update: Cancel while installing; what t-u prints while it stops changes nothing. */
+	RUNNER_CHECK (runner_root () &&
+		      runner_tu ("trap 'printf \"( 2/2) Installing: b-1-1.x86_64 [..done]\\n"
+				 "Application returned with exit status 143.\\n\"; exit 143' TERM\n"
+				 "printf 'ID: 5\\n'\nsleep 0.2\n"
+				 "printf '( 1/2) Installing: a-1-1.x86_64 [..done]\\n'\nsleep 10 &\nwait\n"),
+		      "no stand-in");
+	test_reset ();
+	test_cancel_at_item = 50;
+	runner_update (0);
+	RUNNER_CHECK (test_error_code == PK_ERROR_ENUM_TRANSACTION_CANCELLED && test_error_calls == 1 &&
+		      test_finished == 1 && test_status == PK_STATUS_ENUM_UPDATE && test_item == 72 &&
+		      test_item_status == PK_STATUS_ENUM_UPDATE,
+		      "Cancel while installing: %s, status %s, row %u (%s)", pk_error_enum_to_string (test_error_code),
+		      pk_status_enum_to_string (test_status), test_item, pk_status_enum_to_string (test_item_status));
+	return TRUE;
+}
+
+/* A stand-in zypper that prints $root/zypper.out and exits 0; "refresh" prints nothing. */
+static gboolean
+runner_zypper_cat (void)
+{
+	return test_standin ("/usr/bin/zypper",
+			     "#!/bin/sh\nroot=${0%/usr/bin/zypper}\necho \"$*\" >> \"$root/zypper-calls\"\n"
+			     "case \" $* \" in *\" refresh \"*) exit 0 ;; esac\n"
+			     "cat \"$root/zypper.out\"\n");
+}
+
+/* A dry run of at least AT_LEAST bytes in zypper's layout, one description per package. */
+static GString *
+runner_dry_run (gsize at_least, guint *packages)
+{
+	GString *xml = g_string_new ("<?xml version='1.0'?>\n<stream>\n"
+				     "<message type=\"info\">Computing distribution upgrade...</message>\n"
+				     "<install-summary download-size=\"104857600\" space-usage-diff=\"0\" "
+				     "space-usage-installed=\"209715200\" space-usage-removed=\"0\" "
+				     "packages-to-change=\"0\" need-restart=\"0\" need-reboot=\"0\">\n<to-upgrade>\n");
+	guint n = 0;
+
+	while (xml->len < at_least) {
+		g_string_append_printf (xml, "<solvable type=\"package\" name=\"pkg%06u\" edition=\"1.1-1.1\" "
+					"arch=\"x86_64\" repository=\"repo-oss\" edition-old=\"1.0-1.1\" "
+					"arch-old=\"x86_64\" summary=\"Test package %u\">\n<description>Test package %u "
+					"does what its summary says. This description is as long as a typical one in "
+					"the Slowroll repositories, so that the document grows like a real dry run of "
+					"a full rebuild.</description></solvable>\n", n, n, n);
+		n++;
+	}
+	g_string_append (xml, "</to-upgrade>\n</install-summary>\n</stream>\n");
+	*packages = n;
+	return xml;
+}
+
+/*
+ * The output cap through run_command with the real limits: the dry run's
+ * stdout whole (1 MiB), the same bytes cut on any other stream, a dry run
+ * over ATROPOS_XML_MAX cut to its start, and 8 MB without a newline.
+ */
+static gboolean
+runner_big_output (void)
+{
+	gchar *dry_argv[] = {
+		"/usr/bin/zypper", "--xmlout", "--non-interactive", "--no-cd", "dup", "--dry-run", "-y",
+		"--auto-agree-with-product-licenses", NULL,
+	};
+	gchar *plain_argv[] = { "/usr/bin/zypper", "--non-interactive", "dup", NULL };
+	AtroposRun run;
+	GString *xml;
+	GString *noline;
+	GPtrArray *pkgs;
+	gchar *parse_error = NULL;
+	gchar *want;
+	guint64 size = 0;
+	guint packages = 0;
+	gboolean ok;
+
+	RUNNER_CHECK (runner_root () && runner_zypper_cat (), "no stand-in");
+	xml = runner_dry_run (1024 * 1024, &packages);
+	RUNNER_CHECK (test_write ("/zypper.out", xml->str, 0644), "no dry run file");
+	test_reset ();
+	ok = run_command (NULL, dry_argv, &run, 10, NULL);
+	RUNNER_CHECK (ok && g_strcmp0 (run.output, xml->str) == 0, "the 1 MiB dry run was not kept whole: %zu of %zu bytes",
+		      run.output != NULL ? strlen (run.output) : 0, xml->len);
+	pkgs = parse_zypper_xml (run.output, &parse_error, &size);
+	RUNNER_CHECK (pkgs != NULL && pkgs->len == packages && parse_error == NULL && size == 104857600,
+		      "1 MiB dry run: %u of %u packages (%s)", pkgs != NULL ? pkgs->len : 0, packages,
+		      parse_error != NULL ? parse_error : "no error");
+	g_ptr_array_free (pkgs, TRUE);
+	atropos_run_clear (&run);
+	/* Without --xmlout the same bytes are cut, and would not parse. */
+	ok = run_command (NULL, plain_argv, &run, 10, NULL);
+	RUNNER_CHECK (ok && strlen (run.output) <= ATROPOS_OUTPUT_HEAD + ATROPOS_OUTPUT_TAIL + ATROPOS_CUT_ROOM &&
+		      strstr (run.output, "\n" ATROPOS_CUT_HEAD) != NULL && g_str_has_suffix (run.output, "</stream>\n"),
+		      "other stdout: %zu bytes kept", strlen (run.output));
+	atropos_run_clear (&run);
+	g_string_free (xml, TRUE);
+
+	/* Over ATROPOS_XML_MAX: the start and a cut line, so the parser rejects it. */
+	xml = runner_dry_run (ATROPOS_XML_MAX + 1024, &packages);
+	RUNNER_CHECK (test_write ("/zypper.out", xml->str, 0644), "no dry run file");
+	ok = run_command (NULL, dry_argv, &run, 10, NULL);
+	RUNNER_CHECK (ok && strlen (run.output) <= ATROPOS_XML_MAX && strncmp (run.output, xml->str, 1000) == 0 &&
+		      g_str_has_suffix (run.output, " bytes of output here]\n") &&
+		      strstr (run.output, ">\n" ATROPOS_CUT_HEAD) != NULL,
+		      "dry run over the limit: %zu bytes kept", strlen (run.output));
+	pkgs = parse_zypper_xml (run.output, &parse_error, &size);
+	RUNNER_CHECK (pkgs == NULL && parse_error != NULL, "a cut dry run parsed");
+	g_free (parse_error);
+	atropos_run_clear (&run);
+	g_string_free (xml, TRUE);
+
+	/* 8 MB without a newline: nothing of it is a whole line. */
+	noline = g_string_new (NULL);
+	while (noline->len < 8 * 1024 * 1024)
+		g_string_append (noline, "0123456789abcdef");
+	RUNNER_CHECK (test_write ("/zypper.out", noline->str, 0644), "no file");
+	ok = run_command (NULL, plain_argv, &run, 10, NULL);
+	want = g_strdup_printf (ATROPOS_CUT_LINE, (guint64) noline->len);
+	RUNNER_CHECK (ok && g_strcmp0 (run.output, want) == 0, "8 MB without a newline kept \"%.200s\"", run.output);
+	g_free (want);
+	atropos_run_clear (&run);
+	g_string_free (noline, TRUE);
+	return TRUE;
+}
+
+/*
+ * Resolve's rpm -qa list is read whole. 10,000 installed packages
+ * (about 700 KB) are all known, the middle ones too.
+ */
+static gboolean
+runner_rpm_qa_whole (void)
+{
+	gboolean cancelled = FALSE;
+	GHashTable *table;
+	gchar *text;
+	guint known;
+	gboolean middle;
+
+	RUNNER_CHECK (runner_root () &&
+		      test_standin ("/usr/bin/rpm",
+				    "#!/bin/sh\ni=1\nwhile [ $i -le 10000 ]; do\n"
+				    "  printf 'pkg%05d\\t1.0-1\\tx86_64\\tSummary text of installed package number %d\\n' $i $i\n"
+				    "  i=$((i+1))\ndone\n"), "no stand-in rpm");
+	test_reset ();
+	g_clear_pointer (&atropos_rpm_text, g_free);
+	text = cached_rpm_qa (NULL, &cancelled);
+	RUNNER_CHECK (text != NULL && !cancelled, "rpm -qa did not run");
+	table = parse_rpm_qa (text);
+	known = g_hash_table_size (table);
+	middle = g_hash_table_lookup (table, "pkg05000") != NULL;
+	g_hash_table_destroy (table);
+	RUNNER_CHECK (known == 10000 && middle, "rpm -qa of 10000 packages: %zu bytes kept, %u known, pkg05000 %s",
+		      strlen (text), known, middle ? "known" : "missing");
+	g_free (text);
+	g_clear_pointer (&atropos_rpm_text, g_free);
+	return TRUE;
+}
+
 static gboolean
 test_runner (void)
 {
@@ -4900,7 +6028,9 @@ test_runner (void)
 
 	atropos_test_wait_divisor = RUNNER_DIVISOR;
 	ok = runner_exit_codes () && runner_cancel () && runner_kill_waits () &&
-		runner_two_pipes () && runner_progress () && runner_update_thread ();
+		runner_two_pipes () && runner_progress () && runner_update_thread () &&
+		runner_stream_cuts () && runner_line_cap () && runner_cancel_status () &&
+		runner_big_output () && runner_rpm_qa_whole ();
 	atropos_test_wait_divisor = 1;
 	test_root_free ();
 	test_reset ();
@@ -5043,7 +6173,11 @@ tc_zypper_calls (void)
 
 /* The markers, older than anything the test writes. */
 static const gchar *const tc_folders[] = {
-	"/var/cache/zypp/raw", "/etc/zypp/repos.d", "/var/lib/zypp", NULL,
+	"/var/cache/zypp/raw", "/etc/zypp/repos.d", "/etc/zypp/services.d", "/var/lib/zypp", NULL,
+};
+static const gchar *const tc_files[] = {
+	"/etc/zypp/repos.d/repo-oss.repo", "/etc/zypp/services.d/openSUSE.service", "/etc/zypp/locks",
+	"/var/log/transactional-update.log", "/var/lib/misc/transactional-update.state", NULL,
 };
 
 static gboolean
@@ -5052,10 +6186,12 @@ tc_markers_old (void)
 	gint64 old = tc_now () - 3600;
 	gboolean ok = TRUE;
 
+	/* Files first: making a file changes its folder's date. */
+	for (guint i = 0; tc_files[i] != NULL; i++)
+		ok = ok && tc_set_mtime (tc_files[i], old, FALSE);
 	for (guint i = 0; tc_folders[i] != NULL; i++)
 		ok = ok && tc_set_mtime (tc_folders[i], old, TRUE);
-	return ok && tc_set_mtime ("/var/log/transactional-update.log", old, FALSE) &&
-		tc_set_mtime ("/var/lib/misc/transactional-update.state", old, FALSE);
+	return ok;
 }
 
 /* GetUpdates as Discover sends it. */
@@ -5073,7 +6209,9 @@ tc_standins (void)
 			     "#!/bin/sh\n"
 			     "echo \"$*\" >> \"$0.calls\"\n"
 			     "case \" $* \" in\n"
-			     "*\" refresh \"*) echo 'All repositories have been refreshed.'; exit 0 ;;\n"
+			     "*\" refresh \"*) [ -f \"$0.refresh-sleep\" ] && sleep \"$(cat \"$0.refresh-sleep\")\" &&\n"
+			     "    : > \"$0.refresh-done\"\n"
+			     "    echo 'All repositories have been refreshed.'; exit 0 ;;\n"
 			     "esac\n"
 			     "[ -f \"$0.sleep\" ] && sleep \"$(cat \"$0.sleep\")\"\n"
 			     "cat \"$0.xml\"\n"
@@ -5149,9 +6287,15 @@ tc_parse (void)
 static gboolean
 tc_check_and_cache (void)
 {
-	static const gchar *const markers[] = {
-		"/var/cache/zypp/raw", "/etc/zypp/repos.d", "/var/lib/zypp",
-		"/var/log/transactional-update.log", NULL,
+	static const struct {
+		const gchar *path;
+		gboolean folder;
+	} markers[] = {
+		{ "/var/cache/zypp/raw", TRUE }, { "/etc/zypp/repos.d", TRUE }, { "/var/lib/zypp", TRUE },
+		{ "/var/log/transactional-update.log", FALSE },
+		/* Also an edited repository or service (the folder keeps its date), a new service, a lock. */
+		{ "/etc/zypp/repos.d/repo-oss.repo", FALSE }, { "/etc/zypp/services.d", TRUE },
+		{ "/etc/zypp/services.d/openSUSE.service", FALSE }, { "/etc/zypp/locks", FALSE },
 	};
 	guint calls;
 	gchar *id;
@@ -5186,14 +6330,16 @@ tc_check_and_cache (void)
 			 tc_zypper_calls (), calls, test_packages, pk_status_enum_to_string (test_status));
 
 	/* F15: each marker that is newer than the list makes a new check. */
-	for (guint i = 0; markers[i] != NULL; i++) {
+	for (guint i = 0; i < G_N_ELEMENTS (markers); i++) {
 		gint64 cached = tc_mtime (ATROPOS_CACHE_FILE);
+		gint64 folder = tc_mtime ("/etc/zypp/repos.d");
 
-		if (!tc_set_mtime (markers[i], cached + 1, i < 3))
-			TC_FAIL ("could not date %s", markers[i]);
+		if (!tc_set_mtime (markers[i].path, cached + 1, markers[i].folder) ||
+		    tc_mtime ("/etc/zypp/repos.d") != (g_strcmp0 (markers[i].path, "/etc/zypp/repos.d") == 0 ? cached + 1 : folder))
+			TC_FAIL ("could not date %s alone", markers[i].path);
 		tc_get_updates ();
 		if (tc_zypper_calls () != calls + 2 || test_packages != 1)
-			TC_FAIL ("newer %s: zypper calls %u, expected %u", markers[i], tc_zypper_calls (), calls + 2);
+			TC_FAIL ("newer %s: zypper calls %u, expected %u", markers[i].path, tc_zypper_calls (), calls + 2);
 		calls = tc_zypper_calls ();
 		if (!tc_markers_old ())
 			TC_FAIL ("could not date the markers");
@@ -5269,13 +6415,14 @@ tc_check_and_cache (void)
 		gint64 started = g_get_monotonic_time ();
 		guint check_secs = atropos_test_check_secs;
 
-		atropos_test_check_secs = 1;
+		/* One limit for the check: the refresh runs, the dry run gets the 2 s left. */
+		atropos_test_check_secs = 3;
 		test_write ("/usr/bin/zypper.sleep", "30\n", 0644);
 		tc_get_updates ();
 		g_unlink (atropos_path ("/usr/bin/zypper.sleep"));
 		atropos_test_check_secs = check_secs;
 		if (test_error_code != PK_ERROR_ENUM_REPO_NOT_AVAILABLE || test_finished != 1 ||
-		    g_get_monotonic_time () - started > 15 * G_USEC_PER_SEC)
+		    tc_zypper_calls () != calls + 2 || g_get_monotonic_time () - started > 15 * G_USEC_PER_SEC)
 			TC_FAIL ("stalled dry run: %s: %s", pk_error_enum_to_string (test_error_code),
 				 test_error_text);
 		calls = tc_zypper_calls ();
@@ -5300,13 +6447,13 @@ tc_check_and_cache (void)
 		test_reset ();
 		test_online = FALSE;
 		started = g_get_monotonic_time ();
-		wait_for_network (NULL, NULL);
+		wait_for_network (NULL, NULL, G_MAXINT64);
 		took = g_get_monotonic_time () - started;
 		if (took < 400000 || took > 2500000)
 			TC_FAIL ("network wait took %lld ms, expected 450", (long long) (took / 1000));
 		test_cancelled = TRUE;
 		started = g_get_monotonic_time ();
-		wait_for_network (NULL, NULL);
+		wait_for_network (NULL, NULL, G_MAXINT64);
 		if (g_get_monotonic_time () - started > 100000)
 			TC_FAIL ("Cancel did not end the network wait");
 		test_reset ();
@@ -5630,6 +6777,964 @@ tc_notify (void)
 	return TRUE;
 }
 
+/*
+ * Recorded runs (zypper 1.14.103's dry run against local test repositories
+ * with throwaway keys), compared whole. A vendor change (TQ_S_VENDOR_V2):
+ * alpha, beta, gamma A -> B, delta A -> A, epsilon a downgrade to B. A EULA
+ * (TQ_S_EULA): exit 4 after a complete summary. Sizes (TQ_S_SIZE_S1): alpha
+ * grows from 1 MiB to 3 MiB.
+ */
+#define TQ_S_VENDOR_V2 \
+	"<?xml version='1.0'?>\n" \
+	"<stream>\n" \
+	"<message type=\"info\">Loading repository data...</message>\n" \
+	"<message type=\"info\">Reading installed packages...</message>\n" \
+	"<message type=\"warning\">You are about to do a distribution upgrade with all enabled repositories. Make sure these repositories are compatible before you continue. See &apos;man zypper&apos; for more information about this command.</message>\n" \
+	"<message type=\"info\">Computing distribution upgrade...</message>\n" \
+	"<install-summary download-size=\"53769\" space-usage-diff=\"0\" space-usage-installed=\"20480\" space-usage-removed=\"20480\" packages-to-change=\"5\" need-restart=\"0\" need-reboot=\"0\">\n" \
+	"<to-upgrade>\n" \
+	"<solvable type=\"package\" name=\"alpha\" edition=\"1.1-1\" arch=\"noarch\" repository=\"repo-b\" edition-old=\"1.0-1\" arch-old=\"noarch\" summary=\"S test package alpha\">\n" \
+	"<description>S test package alpha 1.1</description></solvable>\n" \
+	"<solvable type=\"package\" name=\"beta\" edition=\"1.1-1\" arch=\"noarch\" repository=\"repo-b\" edition-old=\"1.0-1\" arch-old=\"noarch\" summary=\"S test package beta\">\n" \
+	"<description>S test package beta 1.1</description></solvable>\n" \
+	"<solvable type=\"package\" name=\"delta\" edition=\"1.1-1\" arch=\"noarch\" repository=\"repo-a\" edition-old=\"1.0-1\" arch-old=\"noarch\" summary=\"S test package delta\">\n" \
+	"<description>S test package delta 1.1</description></solvable>\n" \
+	"<solvable type=\"package\" name=\"gamma\" edition=\"1.1-1\" arch=\"noarch\" repository=\"repo-b\" edition-old=\"1.0-1\" arch-old=\"noarch\" summary=\"S test package gamma\">\n" \
+	"<description>S test package gamma 1.1</description></solvable>\n" \
+	"</to-upgrade>\n" \
+	"<to-downgrade>\n" \
+	"<solvable type=\"package\" name=\"epsilon\" edition=\"1.0-1\" arch=\"noarch\" repository=\"repo-b\" edition-old=\"2.0-1\" arch-old=\"noarch\" summary=\"S test package epsilon\">\n" \
+	"<description>S test package epsilon 1.0</description></solvable>\n" \
+	"</to-downgrade>\n" \
+	"<to-change-vendor>\n" \
+	"<solvable type=\"package\" name=\"alpha\" edition=\"1.1-1\" arch=\"noarch\" repository=\"repo-b\" edition-old=\"1.0-1\" arch-old=\"noarch\" summary=\"S test package alpha\">\n" \
+	"<description>S test package alpha 1.1</description></solvable>\n" \
+	"<solvable type=\"package\" name=\"beta\" edition=\"1.1-1\" arch=\"noarch\" repository=\"repo-b\" edition-old=\"1.0-1\" arch-old=\"noarch\" summary=\"S test package beta\">\n" \
+	"<description>S test package beta 1.1</description></solvable>\n" \
+	"<solvable type=\"package\" name=\"epsilon\" edition=\"1.0-1\" arch=\"noarch\" repository=\"repo-b\" edition-old=\"2.0-1\" arch-old=\"noarch\" summary=\"S test package epsilon\">\n" \
+	"<description>S test package epsilon 1.0</description></solvable>\n" \
+	"<solvable type=\"package\" name=\"gamma\" edition=\"1.1-1\" arch=\"noarch\" repository=\"repo-b\" edition-old=\"1.0-1\" arch-old=\"noarch\" summary=\"S test package gamma\">\n" \
+	"<description>S test package gamma 1.1</description></solvable>\n" \
+	"</to-change-vendor>\n" \
+	"</install-summary>\n" \
+	"<prompt id=\"0\">\n" \
+	"<text>Backend:  single_rpmtrans --dry-run\n" \
+	"Continue?</text>\n" \
+	"<option default=\"1\" value=\"y\" desc=\"Yes, accept the summary and proceed with installation/removal of packages.\"/>\n" \
+	"<option value=\"n\" desc=\"No, cancel the operation.\"/>\n" \
+	"<option value=\"v\" desc=\"Toggle display of package versions.\"/>\n" \
+	"<option value=\"a\" desc=\"Toggle display of package architectures.\"/>\n" \
+	"<option value=\"r\" desc=\"Toggle display of repositories from which the packages will be installed.\"/>\n" \
+	"<option value=\"m\" desc=\"Toggle display of package vendor names.\"/>\n" \
+	"<option value=\"d\" desc=\"Toggle between showing all details and as few details as possible.\"/>\n" \
+	"<option value=\"g\" desc=\"View the summary in pager.\"/>\n" \
+	"</prompt>\n" \
+	"<progress id=\"fileconflict-check\" name=\"Checking for file conflicts:\"/>\n" \
+	"<progress id=\"fileconflict-check\" name=\"Checking for file conflicts:\" value=\"0\"/>\n" \
+	"<progress id=\"fileconflict-check\" name=\"Checking for file conflicts: (1 skipped)\" value=\"0\"/>\n" \
+	"<progress id=\"fileconflict-check\" name=\"Checking for file conflicts: (1 skipped)\" done=\"1\"/>\n" \
+	"<fileconflict-summary><message type=\"warning\">5 packages had to be excluded from file conflicts check because they are not yet downloaded.</message>\n" \
+	"<message type=\"info\">    Note: Checking for file conflicts requires not installed packages to be downloaded in advance in\n" \
+	"    order to access their file lists. See option &apos;--download-in-advance / --dry-run --download-only&apos;\n" \
+	"    in the zypper manual page for details.</message>\n" \
+	"</fileconflict-summary></stream>\n"
+#define TQ_S_EULA \
+	"<?xml version='1.0'?>\n" \
+	"<stream>\n" \
+	"<message type=\"info\">Loading repository data...</message>\n" \
+	"<message type=\"info\">Reading installed packages...</message>\n" \
+	"<message type=\"info\">Computing distribution upgrade...</message>\n" \
+	"<install-summary download-size=\"21514\" space-usage-diff=\"0\" space-usage-installed=\"8192\" space-usage-removed=\"8192\" packages-to-change=\"2\" need-restart=\"0\" need-reboot=\"0\">\n" \
+	"<to-upgrade>\n" \
+	"<solvable type=\"package\" name=\"alpha\" edition=\"1.1-1\" arch=\"noarch\" repository=\"eula\" edition-old=\"1.0-1\" arch-old=\"noarch\" summary=\"S test package alpha\">\n" \
+	"<description>S test package alpha 1.1</description></solvable>\n" \
+	"<solvable type=\"package\" name=\"eulapkg\" edition=\"1.1-1\" arch=\"noarch\" repository=\"eula\" edition-old=\"1.0-1\" arch-old=\"noarch\" summary=\"S test package eulapkg\">\n" \
+	"<description>S test package eulapkg 1.1</description></solvable>\n" \
+	"</to-upgrade>\n" \
+	"</install-summary>\n" \
+	"<prompt id=\"0\">\n" \
+	"<text>Backend:  single_rpmtrans --dry-run\n" \
+	"Continue?</text>\n" \
+	"<option default=\"1\" value=\"y\" desc=\"Yes, accept the summary and proceed with installation/removal of packages.\"/>\n" \
+	"<option value=\"n\" desc=\"No, cancel the operation.\"/>\n" \
+	"<option value=\"v\" desc=\"Toggle display of package versions.\"/>\n" \
+	"<option value=\"a\" desc=\"Toggle display of package architectures.\"/>\n" \
+	"<option value=\"r\" desc=\"Toggle display of repositories from which the packages will be installed.\"/>\n" \
+	"<option value=\"m\" desc=\"Toggle display of package vendor names.\"/>\n" \
+	"<option value=\"d\" desc=\"Toggle between showing all details and as few details as possible.\"/>\n" \
+	"<option value=\"g\" desc=\"View the summary in pager.\"/>\n" \
+	"</prompt>\n" \
+	"<message type=\"info\">In order to install &apos;eulapkg&apos;, you must agree to terms of the following license agreement:\n" \
+	"\n" \
+	"S TEST LICENCE AGREEMENT. This is a throwaway test licence. Do you accept it?\n" \
+	"</message>\n" \
+	"<prompt id=\"10\">\n" \
+	"<text>Do you agree with the terms of the license?</text>\n" \
+	"<option value=\"yes\" desc=\"\"/>\n" \
+	"<option default=\"1\" value=\"no\" desc=\"\"/>\n" \
+	"</prompt>\n" \
+	"<message type=\"info\">Aborting installation due to the need for license confirmation.</message>\n" \
+	"<message type=\"info\">Please restart the operation in interactive mode and confirm your agreement with required licenses, or use the --auto-agree-with-licenses option.</message>\n" \
+	"</stream>\n"
+#define TQ_S_SIZE_S1 \
+	"<?xml version='1.0'?>\n" \
+	"<stream>\n" \
+	"<message type=\"info\">Loading repository data...</message>\n" \
+	"<message type=\"info\">Reading installed packages...</message>\n" \
+	"<message type=\"info\">Computing distribution upgrade...</message>\n" \
+	"<install-summary download-size=\"3152385\" space-usage-diff=\"2097152\" space-usage-installed=\"3145728\" space-usage-removed=\"1048576\" packages-to-change=\"1\" need-restart=\"0\" need-reboot=\"0\">\n" \
+	"<to-upgrade>\n" \
+	"<solvable type=\"package\" name=\"alpha\" edition=\"1.1-1\" arch=\"noarch\" repository=\"repo-a\" edition-old=\"1.0-1\" arch-old=\"noarch\" summary=\"S test package alpha\">\n" \
+	"<description>S test package alpha 1.1</description></solvable>\n" \
+	"</to-upgrade>\n" \
+	"</install-summary>\n" \
+	"<prompt id=\"0\">\n" \
+	"<text>Backend:  single_rpmtrans --dry-run\n" \
+	"Continue?</text>\n" \
+	"<option default=\"1\" value=\"y\" desc=\"Yes, accept the summary and proceed with installation/removal of packages.\"/>\n" \
+	"<option value=\"n\" desc=\"No, cancel the operation.\"/>\n" \
+	"<option value=\"v\" desc=\"Toggle display of package versions.\"/>\n" \
+	"<option value=\"a\" desc=\"Toggle display of package architectures.\"/>\n" \
+	"<option value=\"r\" desc=\"Toggle display of repositories from which the packages will be installed.\"/>\n" \
+	"<option value=\"m\" desc=\"Toggle display of package vendor names.\"/>\n" \
+	"<option value=\"d\" desc=\"Toggle between showing all details and as few details as possible.\"/>\n" \
+	"<option value=\"g\" desc=\"View the summary in pager.\"/>\n" \
+	"</prompt>\n" \
+	"<progress id=\"fileconflict-check\" name=\"Checking for file conflicts:\"/>\n" \
+	"<progress id=\"fileconflict-check\" name=\"Checking for file conflicts:\" value=\"0\"/>\n" \
+	"<progress id=\"fileconflict-check\" name=\"Checking for file conflicts: (1 skipped)\" value=\"0\"/>\n" \
+	"<progress id=\"fileconflict-check\" name=\"Checking for file conflicts: (1 skipped)\" done=\"1\"/>\n" \
+	"<fileconflict-summary><message type=\"warning\">1 package had to be excluded from file conflicts check because it is not yet download.</message>\n" \
+	"<message type=\"info\">    Note: Checking for file conflicts requires not installed packages to be downloaded in advance in\n" \
+	"    order to access their file lists. See option &apos;--download-in-advance / --dry-run --download-only&apos;\n" \
+	"    in the zypper manual page for details.</message>\n" \
+	"</fileconflict-summary></stream>\n"
+
+/*
+ * Tests of the check, the row, the details and the free space. Expected
+ * texts are the agreed texts, compared whole. GLib puts its own separator
+ * between number and unit (a no-break space in 2.90), so tq_sizes () writes
+ * the literals' sizes that way.
+ */
+static gchar *
+tq_sizes (const gchar *text)
+{
+	static const gchar *const units[] = { " KiB", " MiB", " GiB", " TiB" };
+	gchar *kib = g_format_size_full (1024, G_FORMAT_SIZE_IEC_UNITS);
+	gchar *sep = g_strndup (kib + 3, strlen (kib) - 3 - 3);	/* between "1.0" and "KiB" */
+	gchar *out = g_strdup (text);
+
+	for (guint i = 0; i < G_N_ELEMENTS (units); i++) {
+		gchar *to = g_strconcat (sep, units[i] + 1, NULL);
+		gchar *next = replace_all (out, units[i], to);
+
+		g_free (to);
+		g_free (out);
+		out = next;
+	}
+	g_free (kib);
+	g_free (sep);
+	return out;
+}
+
+/* TRUE when the sent error is CODE with TEXT (the agreed words, sizes as GLib writes them). */
+static gboolean
+tq_error_is (PkErrorEnum code, const gchar *text)
+{
+	gchar *expected = tq_sizes (text);
+	gboolean ok = test_error_calls == 1 && test_finished == 1 && test_error_code == code &&
+		g_strcmp0 (test_error_text, expected) == 0;
+
+	if (!ok)
+		g_printerr ("check: sent %s (%u errors, %u finished)\n  sent: %s\n  want: %s\n",
+			    pk_error_enum_to_string (test_error_code), test_error_calls, test_finished,
+			    test_error_text != NULL ? test_error_text : "(none)", expected);
+	g_free (expected);
+	return ok;
+}
+
+#define TQ_T12_OFFLINE "Could not check for updates because this computer is not connected to " \
+	"the internet. Connect to a network and check again."
+#define TQ_T12_TIMEOUT "Could not check for updates because the update servers did not answer " \
+	"in time. The connection may be slow or unstable. Try again later."
+
+/*
+ * Case 2's bound. Measured in a Slowroll container (ATROPOS_PK_TEST_TIMES):
+ * the check ends at 4.0-4.2 s (the dry run gets the whole seconds left
+ * before the 5 s limit); with the deadline restarted after the network wait
+ * it ends at 6.0-6.2 s. The bound sits between them, 0.9 s from each.
+ */
+#define ATROPOS_TEST_CASE2_MAX_US ((gint64) 5100000)
+
+/*
+ * One limit for the network wait, the refresh and the dry run. Each stand-in
+ * uses most of a short test limit; the check ends within the limit +
+ * ATROPOS_CHECK_KILL_SECS (here / 20) + 1 s.
+ */
+static gboolean
+tc_deadline (void)
+{
+	guint check_secs = atropos_test_check_secs;
+	gint64 started;
+	gint64 took;
+	guint calls;
+	gboolean ok = TRUE;
+
+	atropos_test_wait_divisor = 20;
+	g_unlink (atropos_path (ATROPOS_CACHE_FILE));
+	calls = tc_zypper_calls ();
+
+	/* Offline: the wait (45 wait-seconds, 2.25 s here) ends at the limit (1 s), and no command starts. */
+	atropos_test_second_us = G_USEC_PER_SEC / 20;
+	atropos_test_check_secs = 20;
+	test_reset ();
+	test_online = FALSE;
+	started = g_get_monotonic_time ();
+	pk_backend_get_updates (NULL, NULL, 0);
+	took = g_get_monotonic_time () - started;
+	if (!tq_error_is (PK_ERROR_ENUM_NO_NETWORK, TQ_T12_OFFLINE) || tc_zypper_calls () != calls ||
+	    took < 800000 || took > 1500000) {
+		g_printerr ("check: deadline in the wait: %lld ms, zypper calls %u (was %u)\n",
+			    (long long) (took / 1000), tc_zypper_calls (), calls);
+		ok = FALSE;
+	}
+
+	/*
+	 * Offline, all three: the wait 1.8 s (45 wait-seconds of 40 ms), the
+	 * refresh 1 s, the dry run 4 s: 6.8 s together, the limit 5 s. The dry
+	 * run gets the whole seconds that are left and is stopped.
+	 */
+	atropos_test_second_us = 40000;
+	atropos_test_check_secs = 125;
+	test_write ("/usr/bin/zypper.refresh-sleep", "1\n", 0644);
+	test_write ("/usr/bin/zypper.sleep", "8\n", 0644);
+	test_reset ();
+	test_online = FALSE;
+	started = g_get_monotonic_time ();
+	pk_backend_get_updates (NULL, NULL, 0);
+	took = g_get_monotonic_time () - started;
+	if (ok && (!tq_error_is (PK_ERROR_ENUM_NO_NETWORK, TQ_T12_OFFLINE) || tc_zypper_calls () != calls + 2 ||
+		   test_packages != 0 || took > ATROPOS_TEST_CASE2_MAX_US)) {
+		g_printerr ("check: one limit for wait, refresh and dry run: %lld ms (at most %lld), zypper calls %u (want %u)\n",
+			    (long long) (took / 1000), (long long) (ATROPOS_TEST_CASE2_MAX_US / 1000),
+			    tc_zypper_calls (), calls + 2);
+		ok = FALSE;
+	}
+	if (g_getenv ("ATROPOS_PK_TEST_TIMES") != NULL)
+		g_print ("time: deadline case 2: %lld ms\n", (long long) (took / 1000));
+	g_unlink (atropos_path ("/usr/bin/zypper.sleep"));
+	calls = tc_zypper_calls ();
+
+	/*
+	 * Online, under 1 s left after the refresh: no dry run, T12's time-out
+	 * text. The limit is 3.5 s (7 test-seconds of 0.5 s), so the refresh
+	 * gets 3 whole seconds whenever it starts, and its 2.6 s always leave
+	 * 0.9 s or less. The marker shows that the refresh finished.
+	 */
+	atropos_test_second_us = G_USEC_PER_SEC / 2;
+	atropos_test_check_secs = 7;
+	test_write ("/usr/bin/zypper.refresh-sleep", "2.6\n", 0644);
+	g_unlink (atropos_path ("/usr/bin/zypper.refresh-done"));
+	test_reset ();
+	started = g_get_monotonic_time ();
+	pk_backend_get_updates (NULL, NULL, 0);
+	took = g_get_monotonic_time () - started;
+	if (ok && (!tq_error_is (PK_ERROR_ENUM_REPO_NOT_AVAILABLE, TQ_T12_TIMEOUT) || tc_zypper_calls () != calls + 1 ||
+		   !g_file_test (atropos_path ("/usr/bin/zypper.refresh-done"), G_FILE_TEST_EXISTS) || took > 4500000)) {
+		g_printerr ("check: under 1 s left: %lld ms, zypper calls %u (want %u: no dry run), refresh %s\n",
+			    (long long) (took / 1000), tc_zypper_calls (), calls + 1,
+			    g_file_test (atropos_path ("/usr/bin/zypper.refresh-done"), G_FILE_TEST_EXISTS) ?
+			    "finished" : "did not finish");
+		ok = FALSE;
+	}
+	g_unlink (atropos_path ("/usr/bin/zypper.refresh-sleep"));
+	g_unlink (atropos_path ("/usr/bin/zypper.refresh-done"));
+	calls = tc_zypper_calls ();
+
+	/* run_check itself with 0.5 s left: nothing starts, and the run reads as timed out. */
+	{
+		gchar *argv[] = { "/usr/bin/zypper", "--non-interactive", "refresh", NULL };
+		AtroposRun run;
+
+		memset (&run, 0xa5, sizeof run);
+		if (ok && (run_check (NULL, argv, &run, g_get_monotonic_time () + G_USEC_PER_SEC / 2) ||
+			   !run.timed_out || run.exit_code != -1 || tc_zypper_calls () != calls)) {
+			g_printerr ("check: run_check with 0.5 s left: timed_out %d, exit %d, zypper calls %u (want %u)\n",
+				    run.timed_out, run.exit_code, tc_zypper_calls (), calls);
+			ok = FALSE;
+		}
+	}
+
+	/* The wait alone ends at a deadline before its 45 wait-seconds (450 ms here). */
+	atropos_test_second_us = 10000;
+	test_reset ();
+	test_online = FALSE;
+	started = g_get_monotonic_time ();
+	wait_for_network (NULL, NULL, started + 100000);
+	took = g_get_monotonic_time () - started;
+	if (ok && (took < 90000 || took > 300000)) {
+		g_printerr ("check: the network wait ignored its deadline: %lld ms\n", (long long) (took / 1000));
+		ok = FALSE;
+	}
+	atropos_test_second_us = G_USEC_PER_SEC;
+	atropos_test_check_secs = check_secs;
+	atropos_test_wait_divisor = 1;
+	test_reset ();
+	return ok;
+}
+
+/*
+ * TQ_S_EULA: the dry run refuses a EULA with exit 4
+ * after a complete <install-summary>. That summary is never shown or kept.
+ */
+static gboolean
+tc_eula (void)
+{
+	gchar *cache;
+	gchar *size;
+	gchar *cache_after;
+	gchar *size_after;
+	gboolean same;
+
+	g_unlink (atropos_path (ATROPOS_CACHE_FILE));
+	tc_get_updates ();
+	cache = tc_read (ATROPOS_CACHE_FILE);
+	size = tc_read (ATROPOS_SIZE_FILE);
+	tc_set_mtime (ATROPOS_CACHE_FILE, tc_now () - 700, FALSE);
+	test_write ("/usr/bin/zypper.xml", TQ_S_EULA, 0644);
+	test_write ("/usr/bin/zypper.exit", "4\n", 0644);
+	tc_get_updates ();
+	g_unlink (atropos_path ("/usr/bin/zypper.exit"));
+	test_write ("/usr/bin/zypper.xml", TC_XML, 0644);
+	cache_after = tc_read (ATROPOS_CACHE_FILE);
+	size_after = tc_read (ATROPOS_SIZE_FILE);
+	same = g_strcmp0 (cache, cache_after) == 0 && g_strcmp0 (size, size_after) == 0 && cache[0] != '\0';
+	g_free (cache);
+	g_free (size);
+	g_free (cache_after);
+	g_free (size_after);
+	if (!same || test_packages != 0 || test_error_calls != 1 || test_finished != 1 ||
+	    test_error_code != PK_ERROR_ENUM_NO_LICENSE_AGREEMENT ||
+	    !g_str_has_prefix (test_error_text, LEAD_CHECK " " BODY_LICENSE))
+		TC_FAIL ("EULA dry run (exit 4): cache kept %d, rows %u, %s: %s", same, test_packages,
+			 pk_error_enum_to_string (test_error_code), test_error_text);
+	g_unlink (atropos_path (ATROPOS_CACHE_FILE));
+	return TRUE;
+}
+
+/* T19 of the row, from the last check. */
+static gchar *
+tq_row_details (void)
+{
+	gchar *row[] = { (gchar *) ATROPOS_BUNDLE_NAME ";pending;noarch;slowroll", NULL };
+
+	test_reset ();
+	pk_backend_get_details (NULL, NULL, row);
+	return g_strdup (test_details_text);
+}
+
+static AtroposPkg *
+tq_pkg (const gchar *section, const gchar *name, const gchar *edition)
+{
+	AtroposPkg *pkg = g_new0 (AtroposPkg, 1);
+
+	pkg->section = g_strdup (section);
+	pkg->name = g_strdup (name);
+	pkg->edition = g_strdup (edition);
+	pkg->arch = g_strdup ("noarch");
+	pkg->repo = g_strdup ("repo-oss");
+	pkg->summary = g_strdup ("S");
+	return pkg;
+}
+
+/* bundle_description with ATROPOS_DESCRIPTION_MAX set to MAX. */
+static gchar *
+tq_description (GPtrArray *pkgs, GPtrArray *vendors, gsize max)
+{
+	gsize old = atropos_test_description_max;
+	gchar *text;
+
+	atropos_test_description_max = max;
+	text = bundle_description (pkgs, vendors);
+	atropos_test_description_max = old;
+	return text;
+}
+
+#define TQ_V2_T19 TC_INTRO " Now from another publisher: alpha, beta, epsilon, gamma. " \
+	"Updated: alpha 1.1-1, beta 1.1-1, delta 1.1-1, gamma 1.1-1. Older version: epsilon 1.0-1."
+/* Hand-made: zypper writes names raw, so "<" in a name never comes from zypper itself. */
+#define TQ_VENDOR_XML \
+	"<?xml version='1.0'?>\n<stream>\n" \
+	"<install-summary download-size=\"100\" space-usage-installed=\"200\" packages-to-change=\"2\">\n" \
+	"<to-upgrade>\n" \
+	"<solvable type=\"package\" name=\"evil&lt;b&gt; &amp; co\" edition=\"2-1\" arch=\"noarch\" repository=\"r\" summary=\"E\"/>\n" \
+	"<solvable type=\"package\" name=\"pkg01\" edition=\"2-1\" arch=\"noarch\" repository=\"r\" summary=\"P\"/>\n" \
+	"</to-upgrade>\n" \
+	"<to-change-vendor>\n" \
+	"<solvable type=\"package\" name=\"evil&lt;b&gt; &amp; co\" edition=\"2-1\" arch=\"noarch\" repository=\"r\" summary=\"E\"/>\n" \
+	"<solvable type=\"package\" name=\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\" edition=\"2-1\"/>\n" \
+	"<solvable type=\"pattern\" name=\"pattern-only\" edition=\"1\"/>\n" \
+	"<solvable type=\"package\" name=\"pkg01\" edition=\"2-1\"/>\n" \
+	"<solvable type=\"package\" name=\"pkg01\" edition=\"2-1\" arch=\"i586\"/>\n" \
+	"<solvable type=\"package\" name=\"pkg02\"/><solvable type=\"package\" name=\"pkg03\"/>\n" \
+	"<solvable type=\"package\" name=\"pkg04\"/><solvable type=\"package\" name=\"pkg05\"/>\n" \
+	"<solvable type=\"package\" name=\"pkg06\"/><solvable type=\"package\" name=\"pkg07\"/>\n" \
+	"<solvable type=\"package\" name=\"pkg08\"/><solvable type=\"package\" name=\"pkg09\"/>\n" \
+	"<solvable type=\"package\" name=\"pkg10\"/>\n" \
+	"</to-change-vendor>\n" \
+	"</install-summary>\n</stream>\n"
+#define TQ_VENDOR_T19 TC_INTRO " Now from another publisher: evil\u2039b> & co, " \
+	"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\u2026, pkg01, pkg02, pkg03, " \
+	"pkg04, pkg05, pkg06, pkg07, pkg08 and 2 more. Updated: evil\u2039b> & co 2-1, pkg01 2-1."
+
+/* T19's vendor sentence and its length cap. */
+static gboolean
+tc_vendor (void)
+{
+	gchar *text;
+	gchar *id;
+	GPtrArray *cached;
+	GPtrArray *vendors = NULL;
+	GPtrArray *pkgs;
+	guint64 download = 0;
+	guint64 installed = 0;
+	gboolean ok;
+
+	/* TQ_S_VENDOR_V2 through the check and the details page: the sentence first, the row unchanged. */
+	g_unlink (atropos_path (ATROPOS_CACHE_FILE));
+	test_write ("/usr/bin/zypper.xml", TQ_S_VENDOR_V2, 0644);
+	tc_get_updates ();
+	cached = read_cache ();
+	id = g_strdup (test_package_id);
+	text = tq_row_details ();
+	ok = g_strcmp0 (text, TQ_V2_T19) == 0 && g_strcmp0 (id, ATROPOS_BUNDLE_NAME ";5 packages;noarch;slowroll") == 0 &&
+		cached != NULL && cached->len == 5;
+	if (!ok)
+		TC_FAIL ("recorded vendor change: row \"%s\", %u cached, T19:\n  %s\n  want: %s", id,
+			 cached != NULL ? cached->len : 0, text, TQ_V2_T19);
+	g_free (text);
+	g_free (id);
+	g_ptr_array_free (cached, TRUE);
+
+	/* The next check without a vendor change: no sentence, and the old list is gone. */
+	g_unlink (atropos_path (ATROPOS_CACHE_FILE));
+	test_write ("/usr/bin/zypper.xml", TC_XML, 0644);
+	tc_get_updates ();
+	text = tq_row_details ();
+	if (g_strcmp0 (text, TC_INTRO " Updated: bash 5.2-1.1, glibc 2.44-4.1. New: newpkg 1-1. "
+		       "Removed: oldpkg 1-1. Older version: olderpkg 0.9-1. Reinstalled: samepkg 2-1.") != 0 ||
+	    g_file_test (atropos_path (ATROPOS_VENDOR_FILE), G_FILE_TEST_EXISTS))
+		TC_FAIL ("no vendor change still has a sentence: %s", text);
+	g_free (text);
+
+	/* "<" and "&" as text, a pattern skipped, a duplicate once, a name cut to 64 bytes, at most 10. */
+	g_unlink (atropos_path (ATROPOS_CACHE_FILE));
+	test_write ("/usr/bin/zypper.xml", TQ_VENDOR_XML, 0644);
+	tc_get_updates ();
+	test_write ("/usr/bin/zypper.xml", TC_XML, 0644);
+	text = tq_row_details ();
+	if (g_strcmp0 (text, TQ_VENDOR_T19) != 0 || strchr (text, '<') != NULL)
+		TC_FAIL ("vendor names:\n  %s\n  want: %s", text, TQ_VENDOR_T19);
+	g_free (text);
+	pkgs = parse_dry_run (TQ_VENDOR_XML, NULL, &download, &installed, &vendors);
+	ok = pkgs != NULL && pkgs->len == 2 && vendors->len == 12 && download == 100 && installed == 200 &&
+		strlen (g_ptr_array_index (vendors, 1)) == 64;
+	if (!ok)
+		TC_FAIL ("vendor parse: %u packages, %u names", pkgs != NULL ? pkgs->len : 0,
+			 vendors != NULL ? vendors->len : 0);
+	g_ptr_array_free (pkgs, TRUE);
+	/* A vendor entry never becomes a package row (the row's count, id and Resolve), even nested. */
+	{
+		GPtrArray *nested_vendors = NULL;
+		GPtrArray *nested = parse_dry_run ("<stream><install-summary><to-upgrade>"
+						   "<solvable type=\"package\" name=\"a\" edition=\"2-1\"/>"
+						   "<to-change-vendor><solvable type=\"package\" name=\"b\"/></to-change-vendor>"
+						   "</to-upgrade></install-summary></stream>", NULL, NULL, NULL, &nested_vendors);
+
+		ok = nested != NULL && nested->len == 1 && nested_vendors->len == 1 &&
+			g_strcmp0 (g_ptr_array_index (nested_vendors, 0), "b") == 0;
+		if (nested != NULL)
+			g_ptr_array_free (nested, TRUE);
+		if (nested_vendors != NULL)
+			g_ptr_array_free (nested_vendors, TRUE);
+		if (!ok)
+			TC_FAIL ("a nested vendor entry became a package row");
+	}
+	/* <to-change-vendor> before the package lists: its names end at its end tag. */
+	{
+		GPtrArray *first_vendors = NULL;
+		GPtrArray *first = parse_dry_run ("<stream><install-summary>"
+						  "<to-change-vendor><solvable type=\"package\" name=\"v\"/></to-change-vendor>"
+						  "<to-upgrade><solvable type=\"package\" name=\"a\" edition=\"2-1\"/>"
+						  "<solvable type=\"package\" name=\"b\" edition=\"2-1\"/></to-upgrade>"
+						  "<to-install><solvable type=\"package\" name=\"c\" edition=\"1-1\"/></to-install>"
+						  "</install-summary></stream>", NULL, NULL, NULL, &first_vendors);
+
+		ok = first != NULL && first->len == 3 && first_vendors != NULL && first_vendors->len == 1 &&
+			g_strcmp0 (g_ptr_array_index (first_vendors, 0), "v") == 0;
+		if (first != NULL)
+			g_ptr_array_free (first, TRUE);
+		if (first_vendors != NULL)
+			g_ptr_array_free (first_vendors, TRUE);
+		if (!ok)
+			TC_FAIL ("a vendor list before the package lists took the packages");
+	}
+	/* A vendor-changes file changed by hand is checked again when read: text, 64 bytes, once. */
+	{
+		gchar *long_name = g_strnfill (100, 'x');
+		gchar *file = g_strdup_printf ("evil<b>bold</b>\nevil<b>bold</b>\n%s\n\n", long_name);
+		GPtrArray *read;
+
+		test_write (ATROPOS_VENDOR_FILE, file, 0644);
+		read = read_vendors ();
+		ok = read->len == 2 && g_strcmp0 (g_ptr_array_index (read, 0), "evil\u2039b>bold\u2039/b>") == 0 &&
+			strlen (g_ptr_array_index (read, 1)) == 64;
+		if (!ok)
+			g_printerr ("check: read_vendors: %u names, first \"%s\"\n", read->len,
+				    read->len > 0 ? (const gchar *) g_ptr_array_index (read, 0) : "");
+		g_ptr_array_free (read, TRUE);
+		g_free (file);
+		g_free (long_name);
+		g_unlink (atropos_path (ATROPOS_VENDOR_FILE));
+		if (!ok)
+			return FALSE;
+	}
+	/* Exactly ten names: no "and N more". */
+	g_ptr_array_set_size (vendors, 10);
+	text = vendor_sentence (vendors);
+	g_ptr_array_free (vendors, TRUE);
+	if (!g_str_has_suffix (text, ", pkg07, pkg08.") || strstr (text, "more") != NULL)
+		TC_FAIL ("ten vendor names: %s", text);
+	g_free (text);
+	g_unlink (atropos_path (ATROPOS_CACHE_FILE));
+
+	/* A short test cap: the cut at its last whole entry, N of all sections. */
+	{
+		static const gsize intro = sizeof TC_INTRO - 1;
+		static const struct {
+			gsize max;
+			gboolean vendor;
+			const gchar *want;
+		} cases[] = {
+			{ 48, FALSE, TC_INTRO " Updated: a 1, b 2, c 3. New: n 1. Removed: r 1." },	/* exactly fits */
+			{ 47, FALSE, TC_INTRO " Updated: a 1, b 2, c 3. New: n 1 and 1 more." },
+			{ 44, FALSE, TC_INTRO " Updated: a 1, b 2, c 3 and 2 more." },		/* at a section's end */
+			{ 34, FALSE, TC_INTRO " Updated: a 1, b 2 and 3 more." },
+			{ 30, FALSE, TC_INTRO " Updated: a 1, b 2 and 3 more." },
+			{ 29, FALSE, TC_INTRO " Updated: a 1 and 4 more." },
+			/* The vendor sentence is always whole; the sections share the rest. */
+			{ 31 + 34, TRUE, TC_INTRO " Now from another publisher: x." " Updated: a 1, b 2 and 3 more." },
+		};
+		GPtrArray *small = g_ptr_array_new_with_free_func ((GDestroyNotify) atropos_pkg_free);
+		GPtrArray *one = g_ptr_array_new_with_free_func (g_free);
+
+		g_ptr_array_add (small, tq_pkg ("upgrade", "a", "1"));
+		g_ptr_array_add (small, tq_pkg ("remove", "r", "1"));
+		g_ptr_array_add (small, tq_pkg ("upgrade", "b", "2"));
+		g_ptr_array_add (small, tq_pkg ("install", "n", "1"));
+		g_ptr_array_add (small, tq_pkg ("upgrade", "c", "3"));
+		g_ptr_array_add (one, g_strdup ("x"));
+		for (guint i = 0; i < G_N_ELEMENTS (cases); i++) {
+			text = tq_description (small, cases[i].vendor ? one : NULL, intro + cases[i].max);
+			ok = g_strcmp0 (text, cases[i].want) == 0 && strlen (text) <= intro + cases[i].max;
+			if (!ok)
+				g_printerr ("check: T19 cap %zu:\n  %s\n  want: %s\n", intro + cases[i].max, text, cases[i].want);
+			g_free (text);
+			if (!ok)
+				return FALSE;
+		}
+		/*
+		 * The whole text fits: shown whole, although after "a 1" the
+		 * room for " and 2 more." was not left (the cut pass alone
+		 * would give " Updated: a 1 and 3 more.").
+		 */
+		{
+			GPtrArray *four = g_ptr_array_new_with_free_func ((GDestroyNotify) atropos_pkg_free);
+
+			g_ptr_array_add (four, tq_pkg ("upgrade", "a", "1"));
+			g_ptr_array_add (four, tq_pkg ("upgrade", "b", "2"));
+			g_ptr_array_add (four, tq_pkg ("upgrade", "c", "3"));
+			g_ptr_array_add (four, tq_pkg ("upgrade", "d", "4"));
+			text = tq_description (four, NULL, intro + 29);
+			ok = g_strcmp0 (text, TC_INTRO " Updated: a 1, b 2, c 3, d 4.") == 0;
+			g_ptr_array_free (four, TRUE);
+			if (!ok)
+				TC_FAIL ("T19 that fits exactly was cut: %s", text);
+			g_free (text);
+		}
+		/* Not even one entry fits: the whole text is cut, the vendor sentence still whole. */
+		g_ptr_array_add (small, tq_pkg ("upgrade", "a", "1"));
+		g_ptr_array_insert (small, 0, tq_pkg ("upgrade", "a-name-much-longer-than-the-room-left", "1"));
+		text = tq_description (small, one, intro + 31 + 30);
+		ok = strlen (text) <= intro + 61 && g_str_has_prefix (text, TC_INTRO " Now from another publisher: x.") &&
+			g_str_has_suffix (text, "\u2026");
+		if (!ok)
+			TC_FAIL ("T19 cap without room for one entry: %s", text);
+		g_free (text);
+		g_ptr_array_free (small, TRUE);
+		g_ptr_array_free (one, TRUE);
+	}
+
+	/* The real cap through the check: 805 packages, 14 vendor changes. */
+	{
+		GString *xml = g_string_new ("<?xml version='1.0'?>\n<stream>\n<install-summary download-size=\"1\">\n<to-upgrade>\n");
+		guint listed;
+		guint more = 0;
+		const gchar *tail;
+
+		for (guint i = 0; i < 805; i++)
+			g_string_append_printf (xml, "<solvable type=\"package\" name=\"libexample-component%03u\" "
+						"edition=\"1.2.3-150700.%u.1\" arch=\"x86_64\" repository=\"repo-oss\" "
+						"summary=\"S\"/>\n", i, i);
+		g_string_append (xml, "</to-upgrade>\n<to-change-vendor>\n");
+		for (guint i = 0; i < 14; i++)
+			g_string_append_printf (xml, "<solvable type=\"package\" name=\"libexample-component%03u\"/>\n", i);
+		g_string_append (xml, "</to-change-vendor>\n</install-summary>\n</stream>\n");
+		g_unlink (atropos_path (ATROPOS_CACHE_FILE));
+		test_write ("/usr/bin/zypper.xml", xml->str, 0644);
+		g_string_free (xml, TRUE);
+		tc_get_updates ();
+		test_write ("/usr/bin/zypper.xml", TC_XML, 0644);
+		text = tq_row_details ();
+		listed = 1;
+		for (const gchar *p = strstr (text, " Updated: "); p != NULL && (p = strstr (p, ", ")) != NULL; p += 2)
+			listed++;
+		tail = g_strrstr (text, " and ");
+		if (tail != NULL)
+			more = (guint) g_ascii_strtoull (tail + 5, NULL, 10);
+		/* 4000 bytes, written out so that a changed limit shows here. */
+		ok = atropos_test_description_max == 4000 && strlen (text) <= 4000 &&
+			strlen (text) + strlen (", libexample-component000 1.2.3-150700.100.1") > 4000 &&
+			g_str_has_prefix (text, TC_INTRO " Now from another publisher: libexample-component000, "
+					  "libexample-component001, libexample-component002, libexample-component003, "
+					  "libexample-component004, libexample-component005, libexample-component006, "
+					  "libexample-component007, libexample-component008, libexample-component009 "
+					  "and 4 more. Updated: libexample-component000 1.2.3-150700.0.1, ") &&
+			tail != NULL && g_str_has_suffix (text, " more.") && listed + more == 805 && more > 0;
+		if (!ok)
+			TC_FAIL ("T19 of 805 packages: %zu bytes, %u listed, %u more:\n%s", strlen (text), listed, more, text);
+		g_free (text);
+		g_unlink (atropos_path (ATROPOS_CACHE_FILE));
+	}
+	return TRUE;
+}
+
+/* The details link, the license stays "unknown". */
+static gboolean
+tc_details_link (void)
+{
+	gchar *bash[] = { "bash;5.2-1.1;x86_64;repo-oss", NULL };
+	gchar *text;
+
+	g_unlink (atropos_path (ATROPOS_CACHE_FILE));
+	tc_get_updates ();
+	text = tq_row_details ();
+	g_free (text);
+	if (g_strcmp0 (test_details_url, "https://github.com/ahjolinna/AtropOS-Linux") != 0 ||
+	    g_strcmp0 (test_details_license, "unknown") != 0)
+		TC_FAIL ("row details: url \"%s\", license \"%s\"", test_details_url, test_details_license);
+	test_reset ();
+	pk_backend_get_details (NULL, NULL, bash);
+	if (g_strcmp0 (test_details_url, "https://github.com/ahjolinna/AtropOS-Linux") != 0 ||
+	    g_strcmp0 (test_details_license, "unknown") != 0)
+		TC_FAIL ("package details: url \"%s\", license \"%s\"", test_details_url, test_details_license);
+	return TRUE;
+}
+
+/* Hand-made mountinfo lines (proc(5)): ID, parent, major:minor, root, mount point, options, optional fields, -, type, source, options. */
+#define TQ_MI_ROOT "22 1 0:21 /@/.snapshots/32/snapshot / ro,relatime shared:1 - btrfs /dev/vda2 ro,subvol=/@/.snapshots/32/snapshot\n"
+#define TQ_MI_BOOT_VFAT "45 22 252:1 / /boot rw,relatime shared:30 - vfat /dev/vda1 rw,fmask=0077,dmask=0077\n"
+#define TQ_MI_USB "120 30 8:17 / /run/media/tester/USB\\040STICK rw,nosuid,nodev,relatime shared:70 - vfat /dev/sdb1 rw,uid=1000\n"
+
+/* The ESP's mount point for this stand-in mountinfo. */
+static gboolean
+tq_esp_is (const gchar *mountinfo, const gchar *want)
+{
+	const gchar *got;
+
+	test_write (ATROPOS_MOUNTINFO, mountinfo, 0644);
+	got = esp_mount_point ();
+	if (g_strcmp0 (got, want) != 0) {
+		g_printerr ("check: ESP %s, want %s, in:\n%s", got != NULL ? got : "(none)",
+			    want != NULL ? want : "(none)", mountinfo);
+		return FALSE;
+	}
+	return TRUE;
+}
+
+/*
+ * Update All with FREE as the file systems and MOUNTINFO (NULL: none).
+ * TRUE when transactional-update ran.
+ */
+static gboolean
+tq_update (const AtroposTestFree *free_list, const gchar *mountinfo)
+{
+	gchar *ids[] = { (gchar *) TC_ROW_ID, NULL };
+	gchar *calls;
+	gboolean ran;
+
+	g_unlink (atropos_path ("/usr/sbin/transactional-update.calls"));
+	if (mountinfo != NULL)
+		test_write (ATROPOS_MOUNTINFO, mountinfo, 0644);
+	else
+		g_unlink (atropos_path (ATROPOS_MOUNTINFO));
+	atropos_test_free = free_list;
+	atropos_test_free_calls = 0;
+	test_reset ();
+	pk_backend_update_packages (NULL, NULL, 0, ids);
+	atropos_test_free = NULL;
+	calls = tc_read ("/usr/sbin/transactional-update.calls");
+	ran = calls[0] != '\0';
+	g_free (calls);
+	return ran;
+}
+
+/* The update ran and finished without an error. */
+static gboolean
+tq_ran (gboolean ran, const gchar *name)
+{
+	if (!ran || test_error_calls != 0 || test_finished != 1) {
+		g_printerr ("check: %s: transactional-update ran %d, %s: %s\n", name, ran,
+			    pk_error_enum_to_string (test_error_code), test_error_text);
+		return FALSE;
+	}
+	return TRUE;
+}
+
+/* Refused with T24 (TEXT, whole) before transactional-update started. */
+static gboolean
+tq_refused (gboolean ran, const gchar *name, const gchar *text)
+{
+	if (ran || !tq_error_is (PK_ERROR_ENUM_NO_SPACE_ON_DEVICE, text)) {
+		g_printerr ("check: %s: transactional-update ran %d\n", name, ran);
+		return FALSE;
+	}
+	return TRUE;
+}
+
+#define TQ_GIB ((guint64) 1024 * 1024 * 1024)
+#define TQ_MIB ((guint64) 1024 * 1024)
+/* download 1.3 GiB, installed 2.0 GiB: need 1.3 + 1.0 + 1.0 (margin) = 3543348019 bytes, "3.3 GiB". */
+#define TQ_SIZES "1395864371\n2147483648\n"
+#define TQ_NEED ((guint64) 3543348019)
+#define TQ_T24_ROOT(sh, nd, fr) "The update was not installed, and nothing on this computer was changed. " \
+	"There is not enough free space on the disk for this update. Free up at least " sh ", for " \
+	"example by emptying the Trash, deleting large files you no longer need or removing apps you " \
+	"no longer use, then try again. Details: the update needs about " nd ", and the disk has " \
+	fr " free"
+#define TQ_T24_ESP(fr) "the EFI system partition needs 32.0 MiB free and has " fr " free."
+#define TQ_T24_BOOT(fr) "The update was not installed, and nothing on this computer was changed. " \
+	"The small part of the disk that the computer starts from is too full for the new start-up " \
+	"files in this update. Emptying the Trash or removing apps does not free space there. Copy " \
+	"this text and report it to AtropOS. Details: " TQ_T24_ESP (fr)
+
+/* Free space before Update All: space_check for the root and the ESP. */
+static gboolean
+tc_space (void)
+{
+	const AtroposTestFree root_short[] = {
+		{ "/", 1181116007, 100 * TQ_GIB }, { "/boot", 300 * TQ_MIB, TQ_GIB }, { NULL, 0, 0 },
+	};
+	const AtroposTestFree root_up[] = { { "/", 1181116006, 100 * TQ_GIB }, { NULL, 0, 0 } };
+	const AtroposTestFree root_exact[] = { { "/", TQ_NEED, 100 * TQ_GIB }, { NULL, 0, 0 } };
+	const AtroposTestFree root_one_less[] = { { "/", TQ_NEED - 1, 100 * TQ_GIB }, { NULL, 0, 0 } };
+	const AtroposTestFree root_whole[] = { { "/", 1181116007, TQ_NEED }, { NULL, 0, 0 } };
+	const AtroposTestFree root_small_fs[] = { { "/", 1181116007, TQ_NEED - 1 }, { NULL, 0, 0 } };
+	const AtroposTestFree no_root[] = { { "/boot", 300 * TQ_MIB, TQ_GIB }, { NULL, 0, 0 } };
+	const AtroposTestFree esp_full[] = {
+		{ "/", 100 * TQ_GIB, 200 * TQ_GIB }, { "/boot", 20 * TQ_MIB, TQ_GIB }, { NULL, 0, 0 },
+	};
+	const AtroposTestFree esp_exact[] = {
+		{ "/", 100 * TQ_GIB, 200 * TQ_GIB }, { "/boot", 32 * TQ_MIB, TQ_GIB }, { NULL, 0, 0 },
+	};
+	const AtroposTestFree esp_one_less[] = {
+		{ "/", 100 * TQ_GIB, 200 * TQ_GIB }, { "/boot", 32 * TQ_MIB - 1, TQ_GIB }, { NULL, 0, 0 },
+	};
+	const AtroposTestFree both_full[] = {
+		{ "/", 1181116007, 100 * TQ_GIB }, { "/boot", 20 * TQ_MIB, TQ_GIB }, { NULL, 0, 0 },
+	};
+	const AtroposTestFree half_gib[] = { { "/", 512 * TQ_MIB, 100 * TQ_GIB }, { NULL, 0, 0 } };
+	const AtroposTestFree one_gib[] = { { "/", TQ_GIB, 100 * TQ_GIB }, { NULL, 0, 0 } };
+	const AtroposTestFree efi_and_boot[] = {
+		{ "/", 100 * TQ_GIB, 200 * TQ_GIB }, { "/efi", 300 * TQ_MIB, TQ_GIB }, { "/boot", 20 * TQ_MIB, TQ_GIB },
+		{ NULL, 0, 0 },
+	};
+	const gchar *esp = TQ_MI_ROOT TQ_MI_BOOT_VFAT;
+	gchar *sizes;
+
+	/* FREE is rounded down: never more than there is. */
+	{
+		static const struct {
+			guint64 bytes;
+			const gchar *want;
+		} down[] = {
+			{ 0, "0 bytes" }, { 1023, "1023 bytes" }, { 1024, "1.0 KiB" },
+			{ 32 * TQ_MIB - 1, "31.9 MiB" }, { 32 * TQ_MIB, "32.0 MiB" },
+			{ TQ_GIB - 1, "1023.9 MiB" }, { TQ_NEED - 1, "3.2 GiB" }, { 1181116007, "1.1 GiB" },
+		};
+
+		for (guint i = 0; i < G_N_ELEMENTS (down); i++) {
+			gchar *want = tq_sizes (down[i].want);
+			gboolean same;
+
+			sizes = size_text_down (down[i].bytes);
+			same = g_strcmp0 (sizes, want) == 0;
+			if (!same)
+				g_printerr ("check: size_text_down (%" G_GUINT64_FORMAT ") = \"%s\", want \"%s\"\n",
+					    down[i].bytes, sizes, want);
+			g_free (sizes);
+			g_free (want);
+			if (!same)
+				return FALSE;
+		}
+		sizes = size_text_down (G_MAXUINT64);
+		if (sizes == NULL || *sizes == '\0')
+			TC_FAIL ("size_text_down (G_MAXUINT64) is empty");
+		g_free (sizes);
+	}
+
+	test_write (ATROPOS_SIZE_FILE, TQ_SIZES, 0644);
+	/* The root below the limit, the ESP fine: T24 for the disk; both measured. */
+	if (!tq_refused (tq_update (root_short, esp), "root below the limit",
+			 TQ_T24_ROOT ("2.2 GiB", "3.3 GiB", "1.1 GiB") ".") || atropos_test_free_calls != 2)
+		return FALSE;
+	/* SHORT is rounded up: 2.2 GiB and one byte is "2.3 GiB" (nearest would say 2.2);
+	 * FREE is rounded down: one byte below 1.1 GiB is "1.0 GiB". */
+	if (!tq_refused (tq_update (root_up, NULL), "SHORT rounded up", TQ_T24_ROOT ("2.3 GiB", "3.3 GiB", "1.0 GiB") "."))
+		return FALSE;
+	/* Exactly the need is enough; one byte less is not. */
+	if (!tq_ran (tq_update (root_exact, esp), "root exactly at the limit") ||
+	    !tq_refused (tq_update (root_one_less, esp), "root one byte below", TQ_T24_ROOT ("1 byte", "3.3 GiB", "3.2 GiB") "."))
+		return FALSE;
+	/* A need as large as the whole file system still refuses; a larger one never does. */
+	if (!tq_refused (tq_update (root_whole, NULL), "need = the file system",
+			 TQ_T24_ROOT ("2.2 GiB", "3.3 GiB", "1.1 GiB") ".") ||
+	    !tq_ran (tq_update (root_small_fs, NULL), "need above the file system"))
+		return FALSE;
+	/* statvfs of the root fails: no refusal. */
+	if (!tq_ran (tq_update (no_root, esp), "no statvfs for the root"))
+		return FALSE;
+
+	/* The ESP below 32 MiB, for every update: with a kernel update and without. */
+	if (!tq_refused (tq_update (esp_full, esp), "ESP full", TQ_T24_BOOT ("20.0 MiB")))
+		return FALSE;
+	test_write (ATROPOS_CACHE_FILE, "upgrade\tkernel-default\t6.18.68-1.1\tx86_64\trepo-oss\tThe kernel\n", 0644);
+	if (!tq_refused (tq_update (esp_full, esp), "ESP full, kernel update", TQ_T24_BOOT ("20.0 MiB")))
+		return FALSE;
+	g_unlink (atropos_path (ATROPOS_CACHE_FILE));
+	if (!tq_ran (tq_update (esp_exact, esp), "ESP at exactly 32 MiB") ||
+	    !tq_refused (tq_update (esp_one_less, esp), "ESP one byte below 32 MiB", TQ_T24_BOOT ("31.9 MiB")))
+		return FALSE;
+	/* Both: the disk first, the ESP as a second Details item. */
+	if (!tq_refused (tq_update (both_full, esp), "root and ESP",
+			 TQ_T24_ROOT ("2.2 GiB", "3.3 GiB", "1.1 GiB") " \u2022 " TQ_T24_ESP ("20.0 MiB")))
+		return FALSE;
+	/* No ESP (a USB stick's vfat does not count), no mountinfo, an ESP statvfs cannot measure. */
+	if (!tq_ran (tq_update (esp_full, TQ_MI_ROOT TQ_MI_USB), "a USB vfat only") || atropos_test_free_calls != 1 ||
+	    !tq_ran (tq_update (esp_full, NULL), "no mountinfo") || atropos_test_free_calls != 1 ||
+	    !tq_ran (tq_update (root_exact, esp), "no statvfs for the ESP") || atropos_test_free_calls != 2)
+		return FALSE;
+	/* An autofs mount on top of the ESP is never measured (statvfs would mount it). */
+	if (!tq_ran (tq_update (esp_full, TQ_MI_ROOT TQ_MI_BOOT_VFAT
+				"46 45 0:50 / /boot rw,relatime shared:31 - autofs systemd-1 rw,fd=50\n"), "autofs on the ESP") ||
+	    atropos_test_free_calls != 1)
+		return FALSE;
+	/* /efi comes before /boot (bootctl's order). */
+	if (!tq_ran (tq_update (efi_and_boot, TQ_MI_ROOT TQ_MI_BOOT_VFAT
+				"47 22 252:3 / /efi rw,relatime - vfat /dev/vda3 rw\n"), "/efi before /boot"))
+		return FALSE;
+
+	/* An unknown installed size (a size file of the version before): the download and the margin. */
+	test_write (ATROPOS_SIZE_FILE, "1395864371\n", 0644);
+	if (!tq_refused (tq_update (root_short, NULL), "no installed size", TQ_T24_ROOT ("1.2 GiB", "2.3 GiB", "1.1 GiB") "."))
+		return FALSE;
+	/* No size cached (a forced refresh deleted it): the margin alone. */
+	g_unlink (atropos_path (ATROPOS_SIZE_FILE));
+	if (!tq_refused (tq_update (half_gib, NULL), "no size cached", TQ_T24_ROOT ("512.0 MiB", "1.0 GiB", "512.0 MiB") ".") ||
+	    !tq_ran (tq_update (one_gib, NULL), "no size cached, 1 GiB free"))
+		return FALSE;
+	/* Sizes that would wrap saturate: a need beyond the file system refuses nothing. */
+	test_write (ATROPOS_SIZE_FILE, "18446744073709551615\n0\n", 0644);
+	if (!tq_ran (tq_update (half_gib, NULL), "a download size that would wrap"))
+		return FALSE;
+	/* An installed size that is no number, or below 0, is 0. */
+	test_write (ATROPOS_SIZE_FILE, "0\nabc\n", 0644);
+	if (!tq_refused (tq_update (half_gib, NULL), "an installed size that is no number",
+			 TQ_T24_ROOT ("512.0 MiB", "1.0 GiB", "512.0 MiB") "."))
+		return FALSE;
+	test_write (ATROPOS_SIZE_FILE, "0\n-5\n", 0644);
+	if (!tq_refused (tq_update (half_gib, NULL), "an installed size below 0",
+			 TQ_T24_ROOT ("512.0 MiB", "1.0 GiB", "512.0 MiB") "."))
+		return FALSE;
+
+	/* The sizes come from the dry run (TQ_S_SIZE_S1: 3 MiB installed), negative or no number is 0. */
+	{
+		static const struct {
+			const gchar *xml;
+			const gchar *want;
+		} cases[] = {
+			{ TQ_S_SIZE_S1, "3152385\n3145728\n" },
+			{ "<stream><install-summary download-size=\"5\" space-usage-installed=\"-2097152\">"
+			  "<to-upgrade><solvable type=\"package\" name=\"a\"/></to-upgrade></install-summary></stream>", "5\n0\n" },
+			{ "<stream><install-summary download-size=\"5\" space-usage-installed=\"12abc\">"
+			  "<to-upgrade><solvable type=\"package\" name=\"a\"/></to-upgrade></install-summary></stream>", "5\n0\n" },
+			{ "<stream><install-summary download-size=\"5\">"
+			  "<to-upgrade><solvable type=\"package\" name=\"a\"/></to-upgrade></install-summary></stream>", "5\n0\n" },
+		};
+
+		for (guint i = 0; i < G_N_ELEMENTS (cases); i++) {
+			g_unlink (atropos_path (ATROPOS_CACHE_FILE));
+			test_write ("/usr/bin/zypper.xml", cases[i].xml, 0644);
+			tc_get_updates ();
+			sizes = tc_read (ATROPOS_SIZE_FILE);
+			if (g_strcmp0 (sizes, cases[i].want) != 0 || test_packages != 1)
+				TC_FAIL ("cached sizes \"%s\", want \"%s\"", sizes, cases[i].want);
+			g_free (sizes);
+		}
+		test_write ("/usr/bin/zypper.xml", TC_XML, 0644);
+		g_unlink (atropos_path (ATROPOS_CACHE_FILE));
+	}
+	/* The recorded sizes through Update All: 3152385 + 3145728 / 2 + 1 GiB = 1078467073 bytes. */
+	{
+		const AtroposTestFree s1_short[] = { { "/", 1078467072, 100 * TQ_GIB }, { NULL, 0, 0 } };
+		const AtroposTestFree s1_fits[] = { { "/", 1078467073, 100 * TQ_GIB }, { NULL, 0, 0 } };
+
+		test_write (ATROPOS_SIZE_FILE, "3152385\n3145728\n", 0644);
+		if (!tq_ran (tq_update (s1_fits, NULL), "recorded sizes, enough") ||
+		    !tq_refused (tq_update (s1_short, NULL), "recorded sizes, one byte short",
+				 TQ_T24_ROOT ("1 byte", "1.0 GiB", "1.0 GiB") "."))
+			return FALSE;
+	}
+
+	/* The ESP lookup: exact mount points, the last entry, vfat only, never autofs. */
+	if (!tq_esp_is (TQ_MI_ROOT TQ_MI_BOOT_VFAT, "/boot") ||
+	    !tq_esp_is (TQ_MI_ROOT "45 22 252:1 / /boot rw,relatime - vfat /dev/vda1 rw\n", "/boot") ||
+	    !tq_esp_is (TQ_MI_ROOT "45 22 252:1 / /boot rw,relatime shared:30 master:1 - vfat /dev/vda1 rw\n", "/boot") ||
+	    !tq_esp_is (TQ_MI_ROOT TQ_MI_USB, NULL) ||
+	    !tq_esp_is (TQ_MI_ROOT "50 22 8:1 / /boot\\040x rw - vfat /dev/sdc1 rw\n", NULL) ||
+	    !tq_esp_is (TQ_MI_ROOT "50 22 8:1 / /boot/efi/x rw - vfat /dev/sdc1 rw\n", NULL) ||
+	    /* vfat under, something else on top: a path there reaches the top. And the reverse. */
+	    !tq_esp_is (TQ_MI_ROOT TQ_MI_BOOT_VFAT "46 45 0:40 / /boot rw - tmpfs tmpfs rw\n", NULL) ||
+	    !tq_esp_is (TQ_MI_ROOT "44 22 0:40 / /boot rw - tmpfs tmpfs rw\n" TQ_MI_BOOT_VFAT, "/boot") ||
+	    /* An automount: skipped; once mounted, the vfat on top counts. */
+	    !tq_esp_is (TQ_MI_ROOT "40 22 0:50 / /efi rw shared:2 - autofs systemd-1 rw\n" TQ_MI_BOOT_VFAT, "/boot") ||
+	    !tq_esp_is (TQ_MI_ROOT "40 22 0:50 / /efi rw shared:2 - autofs systemd-1 rw\n"
+			"41 40 252:3 / /efi rw shared:3 - vfat /dev/vda3 rw\n", "/efi") ||
+	    /* bootctl's order: /efi, /boot, /boot/efi. */
+	    !tq_esp_is (TQ_MI_ROOT "60 22 252:4 / /boot/efi rw - vfat /dev/vda4 rw\n"
+			"61 22 252:3 / /efi rw - vfat /dev/vda3 rw\n", "/efi") ||
+	    !tq_esp_is (TQ_MI_ROOT "59 22 0:21 /@/boot /boot rw - btrfs /dev/vda2 rw\n"
+			"60 59 252:4 / /boot/efi rw - vfat /dev/vda4 rw\n", "/boot/efi") ||
+	    /* Octal escapes and broken lines elsewhere do not move the fields. */
+	    !tq_esp_is ("stand-in\n" TQ_MI_USB "x y z\n" TQ_MI_ROOT TQ_MI_BOOT_VFAT "1 2 3 4 /efi 6 -\n", "/boot") ||
+	    !tq_esp_is ("", NULL))
+		return FALSE;
+	g_unlink (atropos_path (ATROPOS_MOUNTINFO));
+	g_unlink (atropos_path (ATROPOS_SIZE_FILE));
+	test_reset ();
+	return TRUE;
+}
+
 static gboolean
 test_check (void)
 {
@@ -5647,7 +7752,8 @@ test_check (void)
 	g_free (no_bus);
 	g_clear_pointer (&atropos_rpm_text, g_free);
 	ok = tc_standins () && tc_parse () && tc_check_and_cache () && tc_check_argv () &&
-		tc_resolve () && tc_rows () && tc_notify ();
+		tc_resolve () && tc_rows () && tc_notify () && tc_deadline () && tc_eula () &&
+		tc_vendor () && tc_details_link () && tc_space () && tc_check_argv ();
 	/* Back to the guard's address, never to an unset (real) bus. */
 	test_buses_reset ();
 	g_clear_pointer (&atropos_rpm_text, g_free);
@@ -5871,6 +7977,107 @@ t_longest_item (const gchar *text)
 		longest = MAX (longest, strlen (items[i]));
 	g_strfreev (items);
 	return longest;
+}
+
+/*
+ * Recordings (zypper 1.14.103, libzypp 17.38.19, transactional-update
+ * 6.2.1 in a container): a real zypp lock held by another zypper, seen by
+ * the check's refresh, its dry run and transactional-update's zypper; and
+ * transactional-update's own lock.
+ */
+#define S5_LOCK_ERR \
+	"System management is locked by the application with pid 162 (zypper).\n" \
+	"Close this application before trying again.\n"
+#define S5_LOCK_XML \
+	"<?xml version='1.0'?>\n" \
+	"<stream>\n" \
+	"<message type=\"error\">System management is locked by the application with pid 162 (zypper).\n" \
+	"Close this application before trying again.</message>\n" \
+	"</stream>\n"
+#define S5_TU_LOCK_ERR \
+	"Couldn't get lock, is another instance already running?\n"
+
+/* Prints with ATROPOS_PK_TEST_TIMES set: the run times of the big logs. */
+static void
+t_time (const gchar *name, gsize bytes, gint64 ms)
+{
+	if (g_getenv ("ATROPOS_PK_TEST_TIMES") != NULL)
+		g_print ("time: %s, %zu bytes: %lld ms\n", name, bytes, (long long) ms);
+}
+
+/*
+ * Update All with OUT and ERR as transactional-update's output and exit 1,
+ * through run_command and its output cap: the code and the whole text.
+ */
+static gboolean
+t_update_big (const gchar *name, const GString *out, const gchar *err, PkErrorEnum code, const gchar *expected)
+{
+	gint64 started;
+	gint64 took;
+	gboolean ok;
+
+	if (!runner_root () ||
+	    !runner_tu ("cat \"$root/tu.out\"\ncat \"$root/tu.err\" >&2\nexit 1\n") ||
+	    !test_write ("/tu.out", out->str, 0644) || !test_write ("/tu.err", err, 0644)) {
+		g_printerr ("%s: no stand-in\n", name);
+		return FALSE;
+	}
+	test_reset ();
+	started = g_get_monotonic_time ();
+	runner_update (0);
+	took = runner_ms_since (started);
+	t_time (name, out->len, took);
+	ok = test_error_calls == 1 && test_finished == 1 && test_error_code == code &&
+		g_strcmp0 (test_error_text, expected) == 0;
+	if (!ok)
+		g_printerr ("%s: sent %s, want %s\n  sent: %s\n  want: %s\n", name,
+			    pk_error_enum_to_string (test_error_code), pk_error_enum_to_string (code),
+			    test_error_text != NULL ? test_error_text : "(none)", expected);
+	test_root_free ();
+	/* runner_root () set the root's bus address; back to the guard's. */
+	test_buses_reset ();
+	return ok;
+}
+
+/* GetUpdates with a stand-in zypper whose refresh prints OUT and ERR and exits EXIT, while offline. */
+static gboolean
+t_check_offline (const gchar *name, const gchar *out, const gchar *err, gint exit_code,
+		 PkErrorEnum code, const gchar *expected)
+{
+	gchar *code_text = g_strdup_printf ("%d", exit_code);
+	gchar *calls;
+	gboolean ok;
+
+	ok = runner_root () &&
+		test_standin ("/usr/bin/zypper",
+			      "#!/bin/sh\nroot=${0%/usr/bin/zypper}\necho \"$*\" >> \"$root/zypper-calls\"\n"
+			      "cat \"$root/zypper.out\"\ncat \"$root/zypper.err\" >&2\n"
+			      "exit \"$(cat \"$root/zypper.exit\")\"\n") &&
+		test_write ("/zypper.out", out, 0644) && test_write ("/zypper.err", err, 0644) &&
+		test_write ("/zypper.exit", code_text, 0644);
+	g_free (code_text);
+	if (!ok) {
+		g_printerr ("%s: no stand-in\n", name);
+		return FALSE;
+	}
+	test_reset ();
+	test_online = FALSE;
+	/* The network wait: 45 short seconds. */
+	atropos_test_second_us = 10 * 1000;
+	pk_backend_get_updates (NULL, NULL, 0);
+	atropos_test_second_us = G_USEC_PER_SEC;
+	calls = runner_read ("/zypper-calls");
+	ok = g_strcmp0 (calls, "--non-interactive refresh\n") == 0 && test_error_calls == 1 &&
+		test_finished == 1 && test_error_code == code && g_strcmp0 (test_error_text, expected) == 0;
+	if (!ok)
+		g_printerr ("%s: zypper ran \"%s\", sent %s, want %s\n  sent: %s\n  want: %s\n", name,
+			    calls != NULL ? calls : "", pk_error_enum_to_string (test_error_code),
+			    pk_error_enum_to_string (code), test_error_text != NULL ? test_error_text : "(none)", expected);
+	g_free (calls);
+	test_root_free ();
+	test_buses_reset ();
+	test_reset ();
+	return ok;
 }
 
 /*
@@ -6402,6 +8609,154 @@ test_texts (void)
 		g_free (built);
 		log_free (parsed);
 	}
+	/* Real lock recordings give T9, the check's refresh also while offline. */
+	if (!t_check_fail ("recorded lock, refresh", "", S5_LOCK_ERR, 7, TRUE, PK_ERROR_ENUM_CANNOT_GET_LOCK,
+			   T_C T9_BODY "System management is locked by the application with pid 162 (zypper).") ||
+	    !t_check_fail ("recorded lock, refresh offline", "", S5_LOCK_ERR, 7, FALSE, PK_ERROR_ENUM_CANNOT_GET_LOCK,
+			   T_C T9_BODY "System management is locked by the application with pid 162 (zypper).") ||
+	    !t_fail ("recorded lock, dry run", S5_LOCK_XML, "", 7, FALSE, PK_ERROR_ENUM_CANNOT_GET_LOCK,
+		     T_C T9_BODY "System management is locked by the application with pid 162 (zypper).") ||
+	    !t_fail ("recorded lock, transactional-update's zypper", "", S5_LOCK_ERR, 7, TRUE, PK_ERROR_ENUM_CANNOT_GET_LOCK,
+		     T_U T9_BODY "System management is locked by the application with pid 162 (zypper).") ||
+	    /* as transactional-update passes it on: its own exit 1 and its ERROR line (6.2.1's wording) */
+	    !t_fail ("recorded lock, through transactional-update", "", S5_LOCK_ERR
+		     "ERROR: zypper --no-cd dup on /.snapshots/9/snapshot failed with exit code 7!\n", 1, TRUE,
+		     PK_ERROR_ENUM_CANNOT_GET_LOCK,
+		     T_U T9_BODY "System management is locked by the application with pid 162 (zypper).") ||
+	    !t_fail ("recorded transactional-update lock", "", S5_TU_LOCK_ERR, 1, TRUE, PK_ERROR_ENUM_CANNOT_GET_LOCK,
+		     T_U T9_BODY "Couldn't get lock, is another instance already running?"))
+		return FALSE;
+	/*
+	 * While the network monitor says offline, a reason in the log comes
+	 * before "not connected" (seen in an end-to-end run); a failure
+	 * without one still says "not connected".
+	 */
+	{
+		const gchar *unreachable_err =
+			"Retrieving repository 'repo-oss' metadata [error]\n"
+			"Download (curl) error for 'http://download.opensuse.org/slowroll/repo/oss/repodata/repomd.xml':\n"
+			"Error code: Connection failed\n"
+			"Error message: Could not resolve host: download.opensuse.org\n";
+
+		if (!t_check_offline ("offline, untrusted key", key_out, key_err, 4, PK_ERROR_ENUM_GPG_FAILURE,
+				      T_C T11_BODY) ||
+		    !t_check_offline ("offline, zypp lock", "", S5_LOCK_ERR, 7, PK_ERROR_ENUM_CANNOT_GET_LOCK,
+				      T_C T9_BODY "System management is locked by the application with pid 162 (zypper).") ||
+		    !t_check_offline ("offline, unreachable", "", unreachable_err, 4, PK_ERROR_ENUM_NO_NETWORK,
+				      "Could not check for updates because this computer is not connected to "
+				      "the internet. Connect to a network and check again."))
+			return FALSE;
+	}
+	/*
+	 * Big logs through run_command's cap. The reason at the end of
+	 * 12 MB, a licence line at the start of a cut log, and 3.6 MB of
+	 * file conflicts (20,000 rows, which took about 1 s before the cap).
+	 */
+	{
+		const gchar *conflict_end =
+			"Problem occurred during or after installation or removal of packages:\n"
+			"Executing the transaction failed because of the following problems:\n"
+			"    file /usr/share/pixmaps from install of distribution-logos-AtropOS-20261020-8.1.noarch "
+			"conflicts with file from package filesystem-84.87-21.2.x86_64\n"
+			"\n"
+			"Please see the above error message for a hint.\n"
+			"Application returned with exit status 8.\n";
+		const gchar *tu_err =
+			"ERROR: zypper --gpg-auto-import-keys --no-cd dup on /.snapshots/25/snapshot failed with exit code 8!\n"
+			"Use '--interactive' for manual problem resolution.\n"
+			"Removing snapshot #25...\n";
+		GString *big = g_string_new (RUNNER_REPLAY_621_OUT_1);
+		gboolean ok;
+
+		/* The 6.2.1 replay up to zypper, 12 MB of installs, then the conflict. */
+		g_string_truncate (big, strstr (big->str, "Refreshing service") - big->str);
+		for (i = 1; big->len < 12 * 1000 * 1000; i++)
+			g_string_append_printf (big, "(%6u/250000) Installing: pkg%06u-1.0-1.1.x86_64 [..done]\n", i, i);
+		g_string_append (big, conflict_end);
+		ok = t_update_big ("12 MB, the reason at the end", big, tu_err, PK_ERROR_ENUM_PACKAGE_CONFLICTS,
+				   conflict_text);
+		/* The licence abort first, then 1 MB more: the start is kept. */
+		g_string_assign (big, RUNNER_LICENSE_1);
+		for (i = 1; big->len < 1000 * 1000; i++)
+			g_string_append_printf (big, "Found plugin \"/usr/lib/tukit/plugins/%06u-sdbootutil.tukit\"\n", i);
+		ok = ok && t_update_big ("a licence line at the start", big, RUNNER_LICENSE_2,
+					 PK_ERROR_ENUM_PACKAGE_INSTALL_BLOCKED, T_U T2_BODY);
+		/*
+		 * The slow file-conflict case at 3.6 MB (20,000 rows) and 12.7 MB
+		 * (70,000 rows, 17 s before the cap): the first five rows of the
+		 * kept start, and the rest of what the cut kept (360 rows of 182
+		 * bytes in 64 KiB, 1,439 in 256 KiB) counted.
+		 */
+		const gchar *rows_text = T_U T3_BODY " Details: "
+			"/usr/src/linux-6.18.67-1/drivers/gpu/drm/file000000.c is in both "
+			"kernel-source-6.18.67-1.1.noarch and kernel-source-vanilla-6.18.67-1.1.noarch \u2022 "
+			"/usr/src/linux-6.18.67-1/drivers/gpu/drm/file000001.c is in both "
+			"kernel-source-6.18.67-1.1.noarch and kernel-source-vanilla-6.18.67-1.1.noarch \u2022 "
+			"/usr/src/linux-6.18.67-1/drivers/gpu/drm/file000002.c is in both "
+			"kernel-source-6.18.67-1.1.noarch and kernel-source-vanilla-6.18.67-1.1.noarch \u2022 "
+			"/usr/src/linux-6.18.67-1/drivers/gpu/drm/file000003.c is in both "
+			"kernel-source-6.18.67-1.1.noarch and kernel-source-vanilla-6.18.67-1.1.noarch \u2022 "
+			"/usr/src/linux-6.18.67-1/drivers/gpu/drm/file000004.c is in both "
+			"kernel-source-6.18.67-1.1.noarch and kernel-source-vanilla-6.18.67-1.1.noarch \u2022 "
+			"and 1794 more files.";
+
+		for (guint rows = 20000; ok && rows <= 70000; rows += 50000) {
+		g_string_truncate (big, 0);
+		for (i = 0; i < rows; i++)
+			g_string_append_printf (big, "file /usr/src/linux-6.18.67-1/drivers/gpu/drm/file%06u.c from install of "
+						"kernel-source-6.18.67-1.1.noarch conflicts with file from package "
+						"kernel-source-vanilla-6.18.67-1.1.noarch\n", i);
+		g_string_append (big, "ERROR: zypper dup on /.snapshots/9/snapshot failed with exit code 8!\n");
+		ok = t_update_big (rows == 20000 ? "3.6 MB of file conflicts" : "12.7 MB of file conflicts", big, "",
+				   PK_ERROR_ENUM_PACKAGE_CONFLICTS, rows_text);
+		/* Real file conflicts come on stderr: that stream is cut the same way. */
+		if (ok && rows == 70000) {
+			GString *none = g_string_new ("");
+
+			ok = t_update_big ("12.7 MB of file conflicts on stderr", none, big->str,
+					   PK_ERROR_ENUM_PACKAGE_CONFLICTS, rows_text);
+			g_string_free (none, TRUE);
+		}
+		}
+		g_string_free (big, TRUE);
+		if (!ok)
+			return FALSE;
+	}
+	/* A 1 MiB dry run lists every package in the row. */
+	{
+		guint packages = 0;
+		GString *xml = runner_dry_run (1024 * 1024, &packages);
+		gchar *row = g_strdup_printf (ATROPOS_BUNDLE_NAME ";%u packages;noarch;slowroll", packages);
+		gboolean ok = runner_root () && runner_zypper_cat () && test_write ("/zypper.out", xml->str, 0644);
+
+		test_reset ();
+		pk_backend_get_updates (NULL, NULL, 0);
+		if (!ok || test_error_calls != 0 || test_finished != 1 || test_packages != 1 ||
+		    g_strcmp0 (test_package_id, row) != 0) {
+			g_printerr ("1 MiB dry run: row %s, want %s; error %s\n", test_package_id, row,
+				    test_error_text != NULL ? test_error_text : "none");
+			return FALSE;
+		}
+		g_free (row);
+		g_string_free (xml, TRUE);
+		/* Over ATROPOS_XML_MAX: the check fails with the parser's error (T7). A new root: no cached check. */
+		xml = runner_dry_run (ATROPOS_XML_MAX + 1024, &packages);
+		ok = runner_root () && runner_zypper_cat () && test_write ("/zypper.out", xml->str, 0644);
+		test_reset ();
+		pk_backend_get_updates (NULL, NULL, 0);
+		if (!ok || test_error_calls != 1 || test_finished != 1 || test_packages != 0 ||
+		    test_error_code != PK_ERROR_ENUM_INTERNAL_ERROR || test_error_text == NULL ||
+		    !g_str_has_prefix (test_error_text, T_C T7_BODY "Error on line ")) {
+			g_printerr ("dry run over 16 MiB: %u errors, %u finished, %u rows (%s), %s: %s\n", test_error_calls,
+				    test_finished, test_packages, test_package_id, pk_error_enum_to_string (test_error_code),
+				    test_error_text != NULL ? test_error_text : "none");
+			return FALSE;
+		}
+		g_string_free (xml, TRUE);
+		test_root_free ();
+		test_buses_reset ();
+		test_reset ();
+	}
 	return TRUE;
 }
 
@@ -6527,6 +8882,524 @@ test_combine (void)
 			   T_C T23_BODY " Details: File 'repomd.xml' from repository 'repo-oss' is unsigned."))
 		return FALSE;
 	return TRUE;
+}
+
+/*
+ * The whole recording of a re-signed package (zypper 1.14.103, libzypp
+ * 17.38.19, a throwaway test repository and key in a container, zypper dup),
+ * stdout then stderr.
+ */
+#define D_DIGEST_OUT \
+	"Loading repository data...\n" \
+	"Reading installed packages...\n" \
+	"Computing distribution upgrade...\n" \
+	"\n" \
+	"The following package is going to be upgraded:\n" \
+	"  keytest\n" \
+	"\n" \
+	"1 package to upgrade.\n" \
+	"\n" \
+	"Package download size:     6.4 KiB\n" \
+	"\n" \
+	"Package install size change:\n" \
+	"            |         4 B  required by packages that will be installed\n" \
+	"       0 B  |  -      4 B  released by packages that will be removed\n" \
+	"\n" \
+	"Backend:  single_rpmtrans\n" \
+	"Continue? [y/n/v/...? shows all options] (y): y\n" \
+	"Preloading Packages [..\n" \
+	"Preloading: keytest-1.1-1.noarch.rpm [done]\n" \
+	".done]\n" \
+	"Retrieving: keytest-1.1-1.noarch (keytest) (1/1),   6.4 KiB    \n" \
+	"Retrieving: keytest-1.1-1.noarch.rpm [.done]\n" \
+	"\n" \
+	"Warning: Digest verification failed for file 'keytest-1.1-1.noarch.rpm'\n" \
+	"[/var/tmp/zypp.tmp/AP_0xLGz465/noarch/keytest-1.1-1.noarch.rpm]\n" \
+	"\n" \
+	"  expected bd34d7275cffc471cb5a8e0e5ada9a819131e9ebd0bf85da1dfed4d8378cdc66\n" \
+	"  but got  583154b307c3c8448d2dfe95cd37372f6ecad19ab8c0e5356cd545b1c32bf79e\n" \
+	"\n" \
+	"Accepting packages with wrong checksums can lead to a corrupted system and in extreme cases even to a system compromise.\n" \
+	"\n" \
+	"However if you made certain that the file with checksum '5831..' is secure, correct\n" \
+	"and should be used within this operation, enter the first 4 characters of the checksum\n" \
+	"to unblock using this file on your own risk. Empty input will discard the file.\n" \
+	"\n" \
+	"Unblock or discard? [5831/...? shows all options] (discard): discard\n" \
+	"Abort, retry, ignore? [a/r/i] (a): a\n"
+
+#define D_DIGEST_ERR \
+	"Package keytest-1.1-1.noarch (keytest) seems to be corrupted during transfer. Do you want to retry retrieval?\n" \
+	"Problem occurred during or after installation or removal of packages:\n" \
+	"Installation has been aborted as directed.\n" \
+	"Please see the above error message for a hint.\n"
+
+/*
+ * Recordings of signature failures (zypper 1.14.103, libzypp 17.38.19, rpm
+ * 4.20, throwaway test keys on a local repository in a container). Packages:
+ * nosig unsigned, wrongkey signed by a key the client lacks, badsig a
+ * payload changed after signing; *-strict with pkg_gpgcheck=1, *-host with
+ * gpgcheck=1 as the host's repositories. Metadata: unsigned (no
+ * repomd.xml.asc) and badsig (repomd.xml changed after signing): the
+ * refresh, the dry run and dup.
+ */
+#define S6_NOSIG_OUT \
+	"Loading repository data...\n" \
+	"Reading installed packages...\n" \
+	"Computing distribution upgrade...\n" \
+	"\n" \
+	"The following package is going to be upgraded:\n" \
+	"  alpha\n" \
+	"\n" \
+	"1 package to upgrade.\n" \
+	"\n" \
+	"Package download size:    10.2 KiB\n" \
+	"\n" \
+	"Package install size change:\n" \
+	"            |       4.0 KiB  required by packages that will be installed\n" \
+	"       0 B  |  -    4.0 KiB  released by packages that will be removed\n" \
+	"\n" \
+	"Backend:  single_rpmtrans\n" \
+	"Continue? [y/n/v/...? shows all options] (y): y\n" \
+	"Preloading Packages [..\n" \
+	"Preloading: alpha-1.1-1.noarch.rpm [done]\n" \
+	".done]\n" \
+	"Retrieving: alpha-1.1-1.noarch (repo-a) (1/1),  10.2 KiB    \n" \
+	"alpha-1.1-1.noarch.rpm:\n" \
+	"    Package header is not signed!\n" \
+	"\n" \
+	"Abort, retry, ignore? [a/r/i] (a): a\n"
+
+#define S6_NOSIG_ERR \
+	"alpha-1.1-1.noarch (repo-a): Signature verification failed [6-File is unsigned]\n" \
+	"Problem occurred during or after installation or removal of packages:\n" \
+	"Installation has been aborted as directed.\n" \
+	"Please see the above error message for a hint.\n"
+
+#define S6_WRONGKEY_OUT \
+	"Loading repository data...\n" \
+	"Reading installed packages...\n" \
+	"Computing distribution upgrade...\n" \
+	"\n" \
+	"The following package is going to be upgraded:\n" \
+	"  alpha\n" \
+	"\n" \
+	"1 package to upgrade.\n" \
+	"\n" \
+	"Package download size:    10.5 KiB\n" \
+	"\n" \
+	"Package install size change:\n" \
+	"            |       4.0 KiB  required by packages that will be installed\n" \
+	"       0 B  |  -    4.0 KiB  released by packages that will be removed\n" \
+	"\n" \
+	"Backend:  single_rpmtrans\n" \
+	"Continue? [y/n/v/...? shows all options] (y): y\n" \
+	"Preloading Packages [..\n" \
+	"Preloading: alpha-1.1-1.noarch.rpm [done]\n" \
+	".done]\n" \
+	"Retrieving: alpha-1.1-1.noarch (repo-a) (1/1),  10.5 KiB    \n" \
+	"alpha-1.1-1.noarch.rpm:\n" \
+	"    Header V4 RSA/SHA256 Signature, key ID 5a1e753403999f18: NOKEY\n" \
+	"\n" \
+	"Repository repo-a does not define 'gpgkey=' URLs.\n" \
+	"Looking for gpg keys in repository repo-a.\n" \
+	"  gpgkey=http://127.0.0.1:8080/repo-a/repodata/repomd.xml.key\n" \
+	"Retrieving: repomd.xml.key [.done]\n" \
+	"Abort, retry, ignore? [a/r/i] (a): a\n"
+
+#define S6_WRONGKEY_ERR \
+	"warning: /var/cache/zypp/packages/repo-a/.preload/noarch/alpha-1.1-1.noarch.rpm: Header V4 RSA/SHA256 Signature, key ID 03999f18: NOKEY\n" \
+	"alpha-1.1-1.noarch (repo-a): Signature verification failed [4-Signatures public key is not available]\n" \
+	"Problem occurred during or after installation or removal of packages:\n" \
+	"Installation has been aborted as directed.\n" \
+	"Please see the above error message for a hint.\n"
+
+#define S6_BADSIG_OUT \
+	"Loading repository data...\n" \
+	"Reading installed packages...\n" \
+	"Computing distribution upgrade...\n" \
+	"\n" \
+	"The following package is going to be upgraded:\n" \
+	"  alpha\n" \
+	"\n" \
+	"1 package to upgrade.\n" \
+	"\n" \
+	"Package download size:    10.5 KiB\n" \
+	"\n" \
+	"Package install size change:\n" \
+	"            |       4.0 KiB  required by packages that will be installed\n" \
+	"       0 B  |  -    4.0 KiB  released by packages that will be removed\n" \
+	"\n" \
+	"Backend:  single_rpmtrans\n" \
+	"Continue? [y/n/v/...? shows all options] (y): y\n" \
+	"Preloading Packages [..\n" \
+	"Preloading: alpha-1.1-1.noarch.rpm [done]\n" \
+	".done]\n" \
+	"Retrieving: alpha-1.1-1.noarch (repo-a) (1/1),  10.5 KiB    \n" \
+	"alpha-1.1-1.noarch.rpm:\n" \
+	"    Payload SHA256 ALT digest: BAD (Expected da4b2c1f59d11005b91971c88eb352a4c42276ed0bed1d13bed08cf52ffd3ebe != 43caf28fd37970644b3291cad26d05318b9187dc80e31152610c1c0bcae87f4b)\n" \
+	"    Payload SHA256 digest: BAD (Expected da4b2c1f59d11005b91971c88eb352a4c42276ed0bed1d13bed08cf52ffd3ebe != 43caf28fd37970644b3291cad26d05318b9187dc80e31152610c1c0bcae87f4b)\n" \
+	"    RSA signature: NOTFOUND\n" \
+	"    DSA signature: NOTFOUND\n" \
+	"    MD5 digest: BAD (Expected feb3677b4834d4cd894f2d32b662f2eb != 050314926a36b901743ced45c972fcd7)\n" \
+	"\n" \
+	"Abort, retry, ignore? [a/r/i] (a): a\n"
+
+#define S6_BADSIG_ERR \
+	"alpha-1.1-1.noarch (repo-a): Signature verification failed [2-Signature does not verify]\n" \
+	"Problem occurred during or after installation or removal of packages:\n" \
+	"Installation has been aborted as directed.\n" \
+	"Please see the above error message for a hint.\n"
+
+#define S6_BADSIG_HOST_OUT \
+	"Loading repository data...\n" \
+	"Reading installed packages...\n" \
+	"Computing distribution upgrade...\n" \
+	"\n" \
+	"The following package is going to be upgraded:\n" \
+	"  alpha\n" \
+	"\n" \
+	"1 package to upgrade.\n" \
+	"\n" \
+	"Package download size:    10.5 KiB\n" \
+	"\n" \
+	"Package install size change:\n" \
+	"            |       4.0 KiB  required by packages that will be installed\n" \
+	"       0 B  |  -    4.0 KiB  released by packages that will be removed\n" \
+	"\n" \
+	"Backend:  single_rpmtrans\n" \
+	"Continue? [y/n/v/...? shows all options] (y): y\n" \
+	"Preloading Packages [..\n" \
+	"Preloading: alpha-1.1-1.noarch.rpm [done]\n" \
+	".done]\n" \
+	"Retrieving: alpha-1.1-1.noarch (repo-a) (1/1),  10.5 KiB    \n" \
+	"Verifying [..done]\n" \
+	"Preparing [..done]\n"
+
+#define S6_BADSIG_HOST_ERR \
+	"Problem occurred during or after installation or removal of packages:\n" \
+	"Executing the transaction failed because of the following problems:\n" \
+	"    package alpha-1.1-1.noarch does not verify: Payload SHA256 ALT digest: BAD (Expected da4b2c1f59d11005b91971c88eb352a4c42276ed0bed1d13bed08cf52ffd3ebe != 43caf28fd37970644b3291cad26d05318b9187dc80e31152610c1c0bcae87f4b)\n" \
+	"\n" \
+	"\n" \
+	"Please see the above error message for a hint.\n"
+
+#define S6_UNSIGNED_OUT \
+	"Retrieving repository 'repo-a' metadata [..\n" \
+	"Looking for gpg keys in repository repo-a.\n" \
+	"  gpgkey=http://127.0.0.1:8080/repo-a/repodata/repomd.xml.key\n" \
+	".\n" \
+	"Warning: File 'repomd.xml' from repository 'repo-a' is unsigned.\n" \
+	"\n" \
+	"    Note: Signing data enables the recipient to verify that no modifications occurred after the data\n" \
+	"    were signed. Accepting data with no, wrong or unknown signature can lead to a corrupted system\n" \
+	"    and in extreme cases even to a system compromise.\n" \
+	"\n" \
+	"    Note: File 'repomd.xml' is the repositories master index file. It ensures the integrity of the\n" \
+	"    whole repo.\n" \
+	"\n" \
+	"    Warning: We can't verify that no one meddled with this file, so it might not be trustworthy\n" \
+	"    anymore! You should not continue unless you know it's safe.\n" \
+	"\n" \
+	"File 'repomd.xml' from repository 'repo-a' is unsigned.\n" \
+	"Continue? [yes/no] (no): no\n" \
+	"error]\n"
+
+#define S6_UNSIGNED_ERR \
+	"Repository 'repo-a' is invalid.\n" \
+	"[repo-a|http://127.0.0.1:8080/repo-a] Failed to retrieve new repository metadata.\n" \
+	"History:\n" \
+	" - Signature verification failed for repomd.xml\n" \
+	"Please check if the URIs defined for this repository are pointing to a valid repository.\n" \
+	"Skipping repository 'repo-a' because of the above error.\n" \
+	"Could not refresh the repositories because of errors.\n"
+
+#define S6_UNSIGNED_DUP_OUT \
+	"Retrieving repository 'repo-a' metadata [..\n" \
+	"Looking for gpg keys in repository repo-a.\n" \
+	"  gpgkey=http://127.0.0.1:8080/repo-a/repodata/repomd.xml.key\n" \
+	".\n" \
+	"Warning: File 'repomd.xml' from repository 'repo-a' is unsigned.\n" \
+	"\n" \
+	"    Note: Signing data enables the recipient to verify that no modifications occurred after the data\n" \
+	"    were signed. Accepting data with no, wrong or unknown signature can lead to a corrupted system\n" \
+	"    and in extreme cases even to a system compromise.\n" \
+	"\n" \
+	"    Note: File 'repomd.xml' is the repositories master index file. It ensures the integrity of the\n" \
+	"    whole repo.\n" \
+	"\n" \
+	"    Warning: We can't verify that no one meddled with this file, so it might not be trustworthy\n" \
+	"    anymore! You should not continue unless you know it's safe.\n" \
+	"\n" \
+	"File 'repomd.xml' from repository 'repo-a' is unsigned.\n" \
+	"Continue? [yes/no] (no): no\n" \
+	"error]\n" \
+	"Warning: Skipping repository 'repo-a' because of the above error.\n" \
+	"\n" \
+	"    dist-upgrade: Due to the treatment of orphaned packages dist-upgrade depends on a proper\n" \
+	"    repository setup more than any other command. It must not continue if enabled repositories fail\n" \
+	"    to refresh. This may severely damage the system. If a failing repository is actually not needed,\n" \
+	"    it must be disabled. See 'man zypper' for more information about this command.\n"
+
+#define S6_UNSIGNED_DUP_ERR \
+	"Repository 'repo-a' is invalid.\n" \
+	"[repo-a|http://127.0.0.1:8080/repo-a] Failed to retrieve new repository metadata.\n" \
+	"History:\n" \
+	" - Signature verification failed for repomd.xml\n" \
+	"Please check if the URIs defined for this repository are pointing to a valid repository.\n" \
+	"Some of the repositories have not been refreshed because of an error.\n"
+
+#define S6_BADMETA_OUT \
+	"Retrieving repository 'repo-a' metadata [..\n" \
+	"Looking for gpg keys in repository repo-a.\n" \
+	"  gpgkey=http://127.0.0.1:8080/repo-a/repodata/repomd.xml.key\n" \
+	"..\n" \
+	"\n" \
+	"    Note: Signing data enables the recipient to verify that no modifications occurred after the data\n" \
+	"    were signed. Accepting data with no, wrong or unknown signature can lead to a corrupted system\n" \
+	"    and in extreme cases even to a system compromise.\n" \
+	"\n" \
+	"    Note: File 'repomd.xml' is the repositories master index file. It ensures the integrity of the\n" \
+	"    whole repo.\n" \
+	"\n" \
+	"    Warning: This file was modified after it has been signed. This may have been a malicious change,\n" \
+	"    so it might not be trustworthy anymore! You should not continue unless you know it's safe.\n" \
+	"\n" \
+	"    Note: This might be a transient issue if the server is in the midst of receiving new data. The\n" \
+	"    data file and its signature are two files which must fit together. In case the request hit the\n" \
+	"    server in the midst of updating them, the signature verification might fail. After a few\n" \
+	"    minutes, when the server has updated its data, it should work again.\n" \
+	"\n" \
+	"Signature verification failed for file 'repomd.xml' from repository 'repo-a'. Continue? [yes/no] (no): no\n" \
+	"error]\n"
+
+#define S6_BADMETA_ERR \
+	"Signature verification failed for file 'repomd.xml' from repository 'repo-a'.\n" \
+	"Repository 'repo-a' is invalid.\n" \
+	"[repo-a|http://127.0.0.1:8080/repo-a] Failed to retrieve new repository metadata.\n" \
+	"History:\n" \
+	" - Signature verification failed for repomd.xml\n" \
+	"Please check if the URIs defined for this repository are pointing to a valid repository.\n" \
+	"Skipping repository 'repo-a' because of the above error.\n" \
+	"Could not refresh the repositories because of errors.\n"
+
+#define S6_BADMETA_DUP_OUT \
+	"Retrieving repository 'repo-a' metadata [..\n" \
+	"Looking for gpg keys in repository repo-a.\n" \
+	"  gpgkey=http://127.0.0.1:8080/repo-a/repodata/repomd.xml.key\n" \
+	"..\n" \
+	"\n" \
+	"    Note: Signing data enables the recipient to verify that no modifications occurred after the data\n" \
+	"    were signed. Accepting data with no, wrong or unknown signature can lead to a corrupted system\n" \
+	"    and in extreme cases even to a system compromise.\n" \
+	"\n" \
+	"    Note: File 'repomd.xml' is the repositories master index file. It ensures the integrity of the\n" \
+	"    whole repo.\n" \
+	"\n" \
+	"    Warning: This file was modified after it has been signed. This may have been a malicious change,\n" \
+	"    so it might not be trustworthy anymore! You should not continue unless you know it's safe.\n" \
+	"\n" \
+	"    Note: This might be a transient issue if the server is in the midst of receiving new data. The\n" \
+	"    data file and its signature are two files which must fit together. In case the request hit the\n" \
+	"    server in the midst of updating them, the signature verification might fail. After a few\n" \
+	"    minutes, when the server has updated its data, it should work again.\n" \
+	"\n" \
+	"Signature verification failed for file 'repomd.xml' from repository 'repo-a'. Continue? [yes/no] (no): no\n" \
+	"error]\n" \
+	"Warning: Skipping repository 'repo-a' because of the above error.\n" \
+	"\n" \
+	"    dist-upgrade: Due to the treatment of orphaned packages dist-upgrade depends on a proper\n" \
+	"    repository setup more than any other command. It must not continue if enabled repositories fail\n" \
+	"    to refresh. This may severely damage the system. If a failing repository is actually not needed,\n" \
+	"    it must be disabled. See 'man zypper' for more information about this command.\n"
+
+#define S6_BADMETA_DUP_ERR \
+	"Signature verification failed for file 'repomd.xml' from repository 'repo-a'.\n" \
+	"Repository 'repo-a' is invalid.\n" \
+	"[repo-a|http://127.0.0.1:8080/repo-a] Failed to retrieve new repository metadata.\n" \
+	"History:\n" \
+	" - Signature verification failed for repomd.xml\n" \
+	"Please check if the URIs defined for this repository are pointing to a valid repository.\n" \
+	"Some of the repositories have not been refreshed because of an error.\n"
+
+#define S6_UNSIGNED_XML \
+	"<?xml version='1.0'?>\n" \
+	"<stream>\n" \
+	"<progress id=\"raw-refresh\" name=\"Retrieving repository &apos;repo-a&apos; metadata\" value=\"0\"/>\n" \
+	"<progress id=\"raw-refresh\" name=\"Retrieving repository &apos;repo-a&apos; metadata\"/>\n" \
+	"<message type=\"info\">Looking for gpg keys in repository repo-a.</message>\n" \
+	"<message type=\"info\">  gpgkey=http://127.0.0.1:8080/repo-a/repodata/repomd.xml.key</message>\n" \
+	"<progress id=\"raw-refresh\" name=\"Retrieving repository &apos;repo-a&apos; metadata\"/>\n" \
+	"<message type=\"warning\">File &apos;repomd.xml&apos; from repository &apos;repo-a&apos; is unsigned.</message>\n" \
+	"<message type=\"info\">    Note: Signing data enables the recipient to verify that no modifications occurred after the data\n" \
+	"    were signed. Accepting data with no, wrong or unknown signature can lead to a corrupted system\n" \
+	"    and in extreme cases even to a system compromise.</message>\n" \
+	"<message type=\"info\">    Note: File &apos;repomd.xml&apos; is the repositories master index file. It ensures the integrity of the\n" \
+	"    whole repo.</message>\n" \
+	"<message type=\"info\">    Warning: We can&apos;t verify that no one meddled with this file, so it might not be trustworthy\n" \
+	"    anymore! You should not continue unless you know it&apos;s safe.</message>\n" \
+	"<prompt id=\"11\">\n" \
+	"<text>File &apos;repomd.xml&apos; from repository &apos;repo-a&apos; is unsigned.\n" \
+	"Continue?</text>\n" \
+	"<option value=\"yes\" desc=\"\"/>\n" \
+	"<option default=\"1\" value=\"no\" desc=\"\"/>\n" \
+	"</prompt>\n" \
+	"<progress id=\"raw-refresh\" name=\"Retrieving repository &apos;repo-a&apos; metadata\" done=\"0\"/>\n" \
+	"<message type=\"error\">Repository &apos;repo-a&apos; is invalid.\n" \
+	"[repo-a|http://127.0.0.1:8080/repo-a] Failed to retrieve new repository metadata.\n" \
+	"History:\n" \
+	" - Signature verification failed for repomd.xml\n" \
+	"Please check if the URIs defined for this repository are pointing to a valid repository.\n" \
+	"</message>\n" \
+	"<message type=\"warning\">Skipping repository &apos;repo-a&apos; because of the above error.</message>\n" \
+	"<message type=\"error\">Some of the repositories have not been refreshed because of an error.</message>\n" \
+	"<message type=\"info\">    dist-upgrade: Due to the treatment of orphaned packages dist-upgrade depends on a proper\n" \
+	"    repository setup more than any other command. It must not continue if enabled repositories fail\n" \
+	"    to refresh. This may severely damage the system. If a failing repository is actually not needed,\n" \
+	"    it must be disabled. See &apos;man zypper&apos; for more information about this command.</message>\n" \
+	"</stream>\n"
+
+#define S6_BADMETA_XML \
+	"<?xml version='1.0'?>\n" \
+	"<stream>\n" \
+	"<progress id=\"raw-refresh\" name=\"Retrieving repository &apos;repo-a&apos; metadata\" value=\"0\"/>\n" \
+	"<progress id=\"raw-refresh\" name=\"Retrieving repository &apos;repo-a&apos; metadata\"/>\n" \
+	"<message type=\"info\">Looking for gpg keys in repository repo-a.</message>\n" \
+	"<message type=\"info\">  gpgkey=http://127.0.0.1:8080/repo-a/repodata/repomd.xml.key</message>\n" \
+	"<progress id=\"raw-refresh\" name=\"Retrieving repository &apos;repo-a&apos; metadata\"/>\n" \
+	"<progress id=\"raw-refresh\" name=\"Retrieving repository &apos;repo-a&apos; metadata\"/>\n" \
+	"<message type=\"error\">Signature verification failed for file &apos;repomd.xml&apos; from repository &apos;repo-a&apos;.</message>\n" \
+	"<message type=\"info\">    Note: Signing data enables the recipient to verify that no modifications occurred after the data\n" \
+	"    were signed. Accepting data with no, wrong or unknown signature can lead to a corrupted system\n" \
+	"    and in extreme cases even to a system compromise.</message>\n" \
+	"<message type=\"info\">    Note: File &apos;repomd.xml&apos; is the repositories master index file. It ensures the integrity of the\n" \
+	"    whole repo.</message>\n" \
+	"<message type=\"info\">    Warning: This file was modified after it has been signed. This may have been a malicious change,\n" \
+	"    so it might not be trustworthy anymore! You should not continue unless you know it&apos;s safe.</message>\n" \
+	"<message type=\"info\">    Note: This might be a transient issue if the server is in the midst of receiving new data. The\n" \
+	"    data file and its signature are two files which must fit together. In case the request hit the\n" \
+	"    server in the midst of updating them, the signature verification might fail. After a few\n" \
+	"    minutes, when the server has updated its data, it should work again.</message>\n" \
+	"<prompt id=\"15\">\n" \
+	"<text>Signature verification failed for file &apos;repomd.xml&apos; from repository &apos;repo-a&apos;. Continue?</text>\n" \
+	"<option value=\"yes\" desc=\"\"/>\n" \
+	"<option default=\"1\" value=\"no\" desc=\"\"/>\n" \
+	"</prompt>\n" \
+	"<progress id=\"raw-refresh\" name=\"Retrieving repository &apos;repo-a&apos; metadata\" done=\"0\"/>\n" \
+	"<message type=\"error\">Repository &apos;repo-a&apos; is invalid.\n" \
+	"[repo-a|http://127.0.0.1:8080/repo-a] Failed to retrieve new repository metadata.\n" \
+	"History:\n" \
+	" - Signature verification failed for repomd.xml\n" \
+	"Please check if the URIs defined for this repository are pointing to a valid repository.\n" \
+	"</message>\n" \
+	"<message type=\"warning\">Skipping repository &apos;repo-a&apos; because of the above error.</message>\n" \
+	"<message type=\"error\">Some of the repositories have not been refreshed because of an error.</message>\n" \
+	"<message type=\"info\">    dist-upgrade: Due to the treatment of orphaned packages dist-upgrade depends on a proper\n" \
+	"    repository setup more than any other command. It must not continue if enabled repositories fail\n" \
+	"    to refresh. This may severely damage the system. If a failing repository is actually not needed,\n" \
+	"    it must be disabled. See &apos;man zypper&apos; for more information about this command.</message>\n" \
+	"</stream>\n"
+
+#define S_TU_END "ERROR: zypper --no-cd dup on /.snapshots/9/snapshot failed with exit code 8!\n"
+#define S_ABORTED "Problem occurred during or after installation or removal of packages:\n" \
+	"Installation has been aborted as directed.\n" \
+	"Please see the above error message for a hint.\n" S_TU_END
+#define S6_META_UNSIGNED_T23 T23_BODY " Details: Warning: File 'repomd.xml' from repository 'repo-a' is unsigned."
+#define S6_META_BADSIG_T23 T23_BODY " Details: Signature verification failed for file 'repomd.xml' " \
+	"from repository 'repo-a'."
+
+/* The checksum prompt's paragraph is noise, also where T23 would not take the failure. */
+static gboolean
+fixes_digest_prompt (void)
+{
+	gchar *plain = t_plain (D_DIGEST_OUT D_DIGEST_ERR S_TU_END);
+	gboolean ok = g_strcmp0 (plain, T_U T7_BODY
+				 "Warning: Digest verification failed for file 'keytest-1.1-1.noarch.rpm' \u2022 "
+				 "Package keytest-1.1-1.noarch (keytest) seems to be corrupted during transfer. "
+				 "Do you want to retry retrieval? \u2022 Installation has been aborted as directed. \u2022 "
+				 "ERROR: zypper --no-cd dup on /.snapshots/9/snapshot failed with exit code 8!") == 0;
+
+	if (!ok)
+		g_printerr ("digest prompt: the last lines were %s\n", plain);
+	g_free (plain);
+	/* The whole recording through fail_command: T23 and its first line. */
+	return ok &&
+		t_fail ("digest, whole recording", D_DIGEST_OUT, D_DIGEST_ERR S_TU_END, 1, TRUE,
+			PK_ERROR_ENUM_PACKAGE_CORRUPT,
+			T_U T23_BODY " Details: Warning: Digest verification failed for file 'keytest-1.1-1.noarch.rpm'") &&
+		/* Only noise and a cut: still "without giving a reason" (T8). */
+		t_fail ("noise and a cut", "( 1/2) Installing: a-1-1.x86_64 [..done]\n"
+			"[atropos-packagekit left out 12000000 bytes of output here]\n"
+			"(250000/250000) Installing: z-1-1.x86_64 [..done]\n", "", 1, TRUE,
+			PK_ERROR_ENUM_INTERNAL_ERROR, T_U T8_BODY " Details: error code 1.");
+}
+
+/*
+ * libzypp's signature results. A key problem (results 3 and 4, an unknown
+ * key) is T11; a file that failed its own check (results 1, 2, 5 and 6, an
+ * unsigned or changed repomd.xml, rpm's payload digest) is T23. The lines
+ * that are not recorded are built from libzypp 17.38.19's strings (RpmDb.cc,
+ * KeyRing callbacks) and zypper 1.14.103's.
+ */
+static gboolean
+fixes_signatures (void)
+{
+	return
+		/* packages, through transactional-update */
+		t_fail ("recorded nosig", S6_NOSIG_OUT, S6_NOSIG_ERR S_TU_END, 1, TRUE, PK_ERROR_ENUM_GPG_FAILURE,
+			T_U T23_BODY " Details: Package header is not signed!") &&
+		t_fail ("recorded wrongkey", S6_WRONGKEY_OUT, S6_WRONGKEY_ERR S_TU_END, 1, TRUE, PK_ERROR_ENUM_GPG_FAILURE,
+			T_U T11_BODY) &&
+		t_fail ("recorded badsig strict", S6_BADSIG_OUT, S6_BADSIG_ERR S_TU_END, 1, TRUE, PK_ERROR_ENUM_GPG_FAILURE,
+			T_U T23_BODY " Details: alpha-1.1-1.noarch (repo-a): Signature verification failed "
+			"[2-Signature does not verify]") &&
+		t_fail ("recorded badsig host", S6_BADSIG_HOST_OUT, S6_BADSIG_HOST_ERR S_TU_END, 1, TRUE,
+			PK_ERROR_ENUM_GPG_FAILURE,
+			T_U T23_BODY " Details: package alpha-1.1-1.noarch does not verify: Payload SHA256 ALT "
+			"digest: BAD (Expected da4b2c1f59d11005b91971c88eb352a4c42276ed0bed1d13bed08cf52ffd3ebe != "
+			"43caf28fd37970644b3291cad26d05318b9187dc80e31152610c1c0bcae87f4b)") &&
+		/* repository metadata: the check's refresh and dry run, and dup through transactional-update */
+		t_check_fail ("recorded meta unsigned, refresh", S6_UNSIGNED_OUT, S6_UNSIGNED_ERR, 4, TRUE,
+			      PK_ERROR_ENUM_GPG_FAILURE, T_C S6_META_UNSIGNED_T23) &&
+		t_check_fail ("recorded meta unsigned, dry run", S6_UNSIGNED_XML, "", 4, TRUE, PK_ERROR_ENUM_GPG_FAILURE,
+			      T_C T23_BODY " Details: File 'repomd.xml' from repository 'repo-a' is unsigned.") &&
+		t_fail ("recorded meta unsigned, dup", S6_UNSIGNED_DUP_OUT, S6_UNSIGNED_DUP_ERR S_TU_END, 1, TRUE,
+			PK_ERROR_ENUM_GPG_FAILURE, T_U S6_META_UNSIGNED_T23) &&
+		t_check_fail ("recorded meta badsig, refresh", S6_BADMETA_OUT, S6_BADMETA_ERR, 4, TRUE,
+			      PK_ERROR_ENUM_GPG_FAILURE, T_C S6_META_BADSIG_T23) &&
+		t_check_fail ("recorded meta badsig, dry run", S6_BADMETA_XML, "", 4, TRUE, PK_ERROR_ENUM_GPG_FAILURE,
+			      T_C S6_META_BADSIG_T23) &&
+		t_fail ("recorded meta badsig, dup", S6_BADMETA_DUP_OUT, S6_BADMETA_DUP_ERR S_TU_END, 1, TRUE,
+			PK_ERROR_ENUM_GPG_FAILURE, T_U S6_META_BADSIG_T23) &&
+		/* the package check's other results, built */
+		t_fail ("result 1", "Retrieving: alpha-1.1-1.noarch (repo-a) (1/1),  10.5 KiB\n"
+			"Abort, retry, ignore? [a/r/i] (a): a\n",
+			"alpha-1.1-1.noarch (repo-a): Signature verification failed [1-Unknown type of signature]\n" S_TU_END,
+			1, TRUE, PK_ERROR_ENUM_GPG_FAILURE,
+			T_U T23_BODY " Details: alpha-1.1-1.noarch (repo-a): Signature verification failed "
+			"[1-Unknown type of signature]") &&
+		t_fail ("result 3", "Abort, retry, ignore? [a/r/i] (a): a\n",
+			"alpha-1.1-1.noarch (repo-a): Signature verification failed [3-Signature is OK, but key is not trusted]\n"
+			S_TU_END, 1, TRUE, PK_ERROR_ENUM_GPG_FAILURE, T_U T11_BODY) &&
+		t_fail ("result 5", "Abort, retry, ignore? [a/r/i] (a): a\n",
+			"alpha-1.1-1.noarch (repo-a): Signature verification failed [5-File does not exist or "
+			"signature can't be checked]\n" S_TU_END, 1, TRUE, PK_ERROR_ENUM_GPG_FAILURE,
+			T_U T23_BODY " Details: alpha-1.1-1.noarch (repo-a): Signature verification failed "
+			"[5-File does not exist or signature can't be checked]") &&
+		/* an unknown key decides over another repository's unsigned metadata */
+		t_check_fail ("unknown key and unsigned", "File 'repomd.xml' from repository 'repo-a' is signed with an "
+			      "unknown key '5A1E753403999F18'.\nContinue? [yes/no] (no): no\n"
+			      "File 'repomd.xml' from repository 'repo-b' is unsigned.\nContinue? [yes/no] (no): no\n",
+			      "Repository 'repo-a' is invalid.\nHistory:\n - Signature verification failed for repomd.xml\n"
+			      "Could not refresh the repositories because of errors.\n", 4, TRUE,
+			      PK_ERROR_ENUM_GPG_FAILURE, T_C T11_BODY) &&
+		/* zypper's own question alone, after a download that failed its checksum */
+		t_fail ("corrupted alone", "Retrieving: foo-1.0-1.1.x86_64 (repo-oss) (1/1),   6.4 KiB\n"
+			"Abort, retry, ignore? [a/r/i] (a): a\n",
+			"Package foo-1.0-1.1.x86_64 (repo-oss) seems to be corrupted during transfer. Do you want to retry "
+			"retrieval?\n" S_ABORTED, 1, TRUE, PK_ERROR_ENUM_PACKAGE_CORRUPT,
+			T_U T23_BODY " Details: Package foo-1.0-1.1.x86_64 (repo-oss) seems to be corrupted during "
+			"transfer. Do you want to retry retrieval?");
 }
 
 /*
@@ -6700,6 +9573,8 @@ test_fixes (void)
 	}
 	test_root_free ();
 	test_reset ();
+	if (!fixes_digest_prompt () || !fixes_signatures ())
+		return FALSE;
 	/* Every test function leaves the guard's bus address behind. */
 	{
 		gchar *bus = g_strdup_printf ("unix:path=%s/bus", ATROPOS_TEST_NO_ROOT);
@@ -6713,6 +9588,95 @@ test_fixes (void)
 		}
 	}
 	return TRUE;
+}
+
+/*
+ * Free space: the free-space seam and its limits, space_check before
+ * transactional-update; and the agreed texts (T24, the details link and
+ * the vendor words), compared whole.
+ */
+#define NEXT_CHECK(cond, ...) G_STMT_START { \
+	if (!(cond)) { \
+		g_printerr ("next: " __VA_ARGS__); \
+		g_printerr ("\n"); \
+		return FALSE; \
+	} } G_STMT_END
+#define T24_EXAMPLE "The update was not installed, and nothing on this computer was changed. " \
+	"There is not enough free space on the disk for this update. Free up at " \
+	"least 2.2 GiB, for example by emptying the Trash, deleting large files " \
+	"you no longer need or removing apps you no longer use, then try again. " \
+	"Details: the update needs about 3.3 GiB, and the disk has 1.1 GiB free • " \
+	"the EFI system partition needs 32.0 MiB free and has 20.0 MiB free."
+#define T24_BOOT_EXAMPLE "The update was not installed, and nothing on this computer was changed. " \
+	"The small part of the disk that the computer starts from is too full for " \
+	"the new start-up files in this update. Emptying the Trash or removing " \
+	"apps does not free space there. Copy this text and report it to AtropOS. " \
+	"Details: the EFI system partition needs 32.0 MiB free and has 20.0 MiB " \
+	"free."
+static gboolean
+test_next (void)
+{
+	static const AtroposTestFree free_list[] = {
+		{ "/", 5, 50 }, { "/boot", 7, 70 }, { NULL, 0, 0 },
+	};
+	guint64 avail = 0;
+	guint64 total = 0;
+	gchar *calls;
+
+	/* The seam: no list answers nothing, and nothing is read from a real file system. */
+	test_reset ();
+	atropos_test_free = NULL;
+	atropos_test_free_calls = 0;
+	NEXT_CHECK (!atropos_fs_space ("/", &avail, &total) && avail == 0 && total == 0 &&
+		    atropos_test_free_calls == 1, "the seam answered without a list");
+	atropos_test_free = free_list;
+	NEXT_CHECK (atropos_fs_space ("/", &avail, &total) && avail == 5 && total == 50, "root: %" G_GUINT64_FORMAT, avail);
+	NEXT_CHECK (atropos_fs_space ("/boot", &avail, &total) && avail == 7 && total == 70, "ESP: %" G_GUINT64_FORMAT, avail);
+	NEXT_CHECK (!atropos_fs_space ("/efi", &avail, &total) && !atropos_fs_space (NULL, &avail, &total),
+		    "a path not in the list was answered");
+	atropos_test_free = NULL;
+	NEXT_CHECK (ATROPOS_SPACE_MARGIN_BYTES == (guint64) (guint64) 1024 * 1024 * 1024 && ATROPOS_ESP_MIN_BYTES == (guint64) (guint64) 32 * 1024 * 1024,
+		    "the free-space limits changed");
+
+	/* mountinfo is a fixed path, so the test build reads it below the test root. */
+	NEXT_CHECK (runner_root (), "no test root");
+	NEXT_CHECK (g_str_has_prefix (atropos_path (ATROPOS_MOUNTINFO), atropos_test_root) &&
+		    test_write (ATROPOS_MOUNTINFO, "stand-in\n", 0644), "mountinfo is not below the test root");
+
+	/* space_check refuses before transactional-update starts. */
+	NEXT_CHECK (runner_tu ("echo 'New default snapshot is #32 (/.snapshots/32/snapshot).'\nexit 0\n"),
+		    "no transactional-update stand-in");
+	atropos_test_space_refuse = TRUE;
+	runner_update (0);
+	atropos_test_space_refuse = FALSE;
+	calls = runner_read ("/tu-calls");
+	NEXT_CHECK (calls == NULL, "transactional-update ran after the space refusal: %s", calls);
+	NEXT_CHECK (test_error_code == PK_ERROR_ENUM_NO_SPACE_ON_DEVICE && test_error_calls == 1 &&
+		    test_finished == 1 && g_strcmp0 (test_error_text, T24_EXAMPLE) == 0,
+		    "the refusal: code %d, %u errors, %u finished, %s", test_error_code, test_error_calls,
+		    test_finished, test_error_text);
+	/* Without the refusal the update runs as before. */
+	test_reset ();
+	runner_update (0);
+	calls = runner_read ("/tu-calls");
+	NEXT_CHECK (calls != NULL && test_error_calls == 0 && test_finished == 1,
+		    "the update did not run: %s", test_error_text);
+	g_free (calls);
+
+	/* The agreed words, whole. */
+	{
+		gchar *boot = g_strdup_printf (LEAD_UPDATE " " BODY_SPACE_BOOT " Details: " ESP_DETAILS ".",
+					       "32.0 MiB", "20.0 MiB");
+
+		NEXT_CHECK (g_strcmp0 (boot, T24_BOOT_EXAMPLE) == 0, "T24 for the ESP: %s", boot);
+		g_free (boot);
+	}
+	NEXT_CHECK (g_strcmp0 (ATROPOS_DETAILS_URL, "https://github.com/ahjolinna/AtropOS-Linux") == 0 &&
+		    g_strcmp0 (ATROPOS_VENDOR_HEAD, "Now from another publisher") == 0, "the details link or the vendor words changed");
+
+	test_root_free ();
+	test_reset ();
+	return test_buses_reset ();
 }
 
 int
@@ -6739,6 +9703,13 @@ main (void)
 	/* First: no test may start a real program or reach a real bus. */
 	if (!test_guard ())
 		return 1;
+	/* A failed test returns early: its test root must not stay in TMPDIR. */
+	atexit (test_root_free);
+	/* ATROPOS_PK_TEST_FAIL_WITH_ROOT: fail with a test root made, to check the cleanup. */
+	if (g_getenv ("ATROPOS_PK_TEST_FAIL_WITH_ROOT") != NULL) {
+		test_root_new ();
+		return 1;
+	}
 	/*
 	 * A GLib critical is a bug: g_strndup with a negative length only warns
 	 * and returns NULL, so a test that checks the text alone would pass.
@@ -7310,7 +10281,7 @@ main (void)
 	}
 	/* test_runner () leaves its own root's address; every function starts from the guard's. */
 	if (!test_base () || !test_runner () || !test_buses_reset () || !test_check () || !test_texts () ||
-	    !test_combine () || !test_fixes ())
+	    !test_combine () || !test_fixes () || !test_next ())
 		return 1;
 	g_print ("parse ok\n");
 	return 0;

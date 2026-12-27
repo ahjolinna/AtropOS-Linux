@@ -1,4 +1,38 @@
 -------------------------------------------------------------------
+Sun Dec 27 02:00:00 UTC 2026 - ahjolinna <ahjolinna@yahoo.com>
+
+- Update All checks the free space before anything runs. When the
+  disk clearly has too little (the download, half the installed size
+  and 1 GiB to spare), or the EFI system partition has less than
+  32 MiB free, the update is refused with a text that says how much to
+  free up, or for the EFI system partition to report it. Nothing is
+  refused when the space cannot be measured or when the update would
+  need more than the whole disk.
+- One 5-minute limit covers the whole check: the wait for a network,
+  the refresh and the dry run. A check is also made again when a
+  repository file, a service or a package lock changes.
+- An update that moves packages to another publisher says so first in
+  its description ("Now from another publisher: ...", at most 10
+  names). The description stays within 4000 bytes and ends a cut list
+  with "and N more."
+- The details page links to the AtropOS project; the licence stays
+  "unknown".
+- Each output stream of transactional-update and zypper is cut to its
+  first 64 KiB and last 256 KiB, 4 KiB a line, so a huge log no longer
+  holds packagekitd for seconds (a 12.7 MB conflict log: 23 s before,
+  0.2 s now). The dry run's XML and the installed-package list stay
+  whole up to 16 MiB.
+- More failed signatures are named as a file that failed its safety
+  check, zypper's checksum question is no longer shown as the reason,
+  and a check without a network names a key or lock problem it found.
+  After Cancel no status or progress is sent until the command ends.
+- Discover is no longer offered for opening .rpm files
+  (/etc/xdg/mimeapps.list). The cache folder comes from tmpfiles.d.
+  %check stops when PackageKit is not 1.4.0, whose backend prototypes
+  the backend copies, and %prep copies the source for debug packages.
+- Release 24. The repository already has 0.1.0-23.1.
+
+-------------------------------------------------------------------
 Thu Dec 24 12:00:00 UTC 2026 - ahjolinna <ahjolinna@yahoo.com>
 
 - Write every failure as plain sentences without line breaks. Discover

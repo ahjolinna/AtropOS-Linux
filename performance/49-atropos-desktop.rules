@@ -1,5 +1,6 @@
 // Desktop defaults for the person at the machine. Rules here are read
 // before the polkit-default-privs implicit authorizations.
+// Local changes go in /etc/polkit-1/rules.d, in a file numbered below 49.
 //
 // Mount internal disks (a second SSD, a Windows partition) from Dolphin
 // without the administrator password, as removable media already are.
@@ -18,5 +19,21 @@ polkit.addRule(function(action, subject) {
          action.id == "org.freedesktop.timedate1.set-ntp") &&
         subject.local && subject.active && subject.isInGroup("wheel")) {
         return polkit.Result.YES;
+    }
+});
+
+// System updates from Discover (Update All), the licence of a package in
+// them, and PackageKit's offline trigger. An administrator (wheel) at the
+// machine needs no password. Everyone else types an administrator's
+// password: other accounts at the machine, and every account over SSH or
+// in a background session.
+polkit.addRule(function(action, subject) {
+    if (action.id == "org.freedesktop.packagekit.system-update" ||
+        action.id == "org.freedesktop.packagekit.package-eula-accept" ||
+        action.id == "org.freedesktop.packagekit.trigger-offline-update") {
+        if (subject.local && subject.active && subject.isInGroup("wheel")) {
+            return polkit.Result.YES;
+        }
+        return polkit.Result.AUTH_ADMIN_KEEP;
     }
 });

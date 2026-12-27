@@ -204,6 +204,7 @@ $root/performance/00-atropos-nowall.conf
 $root/packagekit/discoverrc
 $root/packagekit/atropos-packagekit.conf
 $root/packagekit/atropos-offline-update.conf
+$root/packagekit/atropos-mimeapps.list
 $root/plymouth/plymouthd.conf
 EOF
 
@@ -517,6 +518,24 @@ if grep -qx 'solver.dupAllowVendorChange = true' "$root/release/atropos-dup.conf
 else
     bad "AtropOS-release does not ship the dupAllowVendorChange drop-in"
 fi
+# Accounts that are not admins type an admin's password to stage a system
+# update. Without the AUTH_ADMIN_KEEP branch, polkit-default-privs answers
+# YES for any active local account.
+pkr=$root/performance/49-atropos-desktop.rules
+if grep -q '"org.freedesktop.packagekit.system-update"' "$pkr" \
+    && grep -q '"org.freedesktop.packagekit.package-eula-accept"' "$pkr" \
+    && grep -q '"org.freedesktop.packagekit.trigger-offline-update"' "$pkr" \
+    && grep -q 'return polkit.Result.AUTH_ADMIN_KEEP;' "$pkr"; then
+    ok "system updates need an admin password for accounts that are not admins"
+else
+    bad "performance/49-atropos-desktop.rules lost the system-update rule or its AUTH_ADMIN_KEEP branch"
+fi
+# Discover's "report this issue" links use BUG_REPORT_URL.
+if grep -qx 'BUG_REPORT_URL="https://github.com/ahjolinna/AtropOS-Linux/issues"' "$root/release/atropos-release.spec"; then
+    ok "os-release sends bug reports to the issues page"
+else
+    bad "os-release BUG_REPORT_URL is not the issues page"
+fi
 
 section "branding"
 # About this System shows distributor-logo, which distribution-logos-openSUSE-icons
@@ -822,8 +841,10 @@ fi
 # Discover shows its Restart screen only on RestartSchedule, and it has no
 # Cancel while it checks, so a check without a limit can hang it.
 if grep -q '"RestartSchedule"' "$pk" \
-    && grep -q 'refresh_argv, &refresh, ATROPOS_CHECK_TIMEOUT_SECS' "$pk" \
-    && grep -q 'dup_argv, &dup, ATROPOS_CHECK_TIMEOUT_SECS' "$pk"; then
+    && grep -qF 'check_deadline = g_get_monotonic_time () + (gint64) ATROPOS_CHECK_TIMEOUT_SECS * ATROPOS_SECOND_US;' "$pk" \
+    && grep -qF 'run_check (job, refresh_argv, &refresh, check_deadline)' "$pk" \
+    && grep -qF 'run_check (job, dup_argv, &dup, check_deadline)' "$pk" \
+    && grep -qF 'if (left <= G_USEC_PER_SEC) {' "$pk"; then
     ok "PackageKit sends RestartSchedule and checks have a time limit"
 else
     bad "PackageKit backend lost RestartSchedule or the check time limit"
@@ -901,6 +922,19 @@ if grep -q '^Provides:[[:space:]]*appstream-provider$' "$pks" \
     ok "Discover search has no distro AppStream catalog"
 else
     bad "libzypp-plugin-appdata is not replaced, or the catalog is not cleared at boot"
+fi
+# Discover cannot install one .rpm, so it is not offered for .rpm files (Ark
+# lists them). Removed Associations count only in a mimeapps.list. The
+# backend's cache folder comes from tmpfiles, and %check stops on a
+# PackageKit whose backend prototypes the backend does not copy.
+if grep -qx 'application/x-rpm=org.kde.discover.desktop' "$root/packagekit/atropos-mimeapps.list" \
+    && grep -qx '%config(noreplace) %{_sysconfdir}/xdg/mimeapps.list' "$pks" \
+    && grep -qx 'd /var/cache/atropos-packagekit 0755 root root -' "$root/packagekit/atropos-packagekit-cache.conf" \
+    && grep -qx '%{_tmpfilesdir}/atropos-packagekit-cache.conf' "$pks" \
+    && grep -qx 'if \[ "$pk_version" != 1.4.0 \]; then' "$pks"; then
+    ok "Discover does not open .rpm files, the backend cache is packaged, and %check pins PackageKit 1.4.0"
+else
+    bad "the .rpm association, the cache tmpfiles line or the PackageKit version check is missing"
 fi
 # Discover moves the System updates row only on ItemProgress.
 if grep -q 'pk_backend_job_set_item_progress (job, run->item_id' "$pk" \
@@ -1198,11 +1232,12 @@ else
         $(pkg-config --cflags glib-2.0 packagekit-glib2) \
         -o "$pk_bin" "$pk_src" \
         $(pkg-config --libs glib-2.0 packagekit-glib2) >"$src/pk-build.txt" 2>&1 \
-        && "$pk_bin"
+        && "$pk_bin" >"$src/pk-test.txt" 2>&1
     then
         ok "ATROPOS_PK_TEST"
     else
-        bad "ATROPOS_PK_TEST failed ($(tr '\n' ' ' < "$src/pk-build.txt"))"
+        # The test binary logs many expected warnings; show only its last lines.
+        bad "ATROPOS_PK_TEST failed ($(tr '\n' ' ' < "$src/pk-build.txt") $(tail -n 5 "$src/pk-test.txt" 2>/dev/null | tr '\n' ' '))"
     fi
     rm -f "$pk_bin"
 fi

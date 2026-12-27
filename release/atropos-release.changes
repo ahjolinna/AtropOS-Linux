@@ -1,4 +1,12 @@
 -------------------------------------------------------------------
+Sun Dec 27 02:00:00 UTC 2026 - ahjolinna <ahjolinna@yahoo.com>
+
+- os-release's BUG_REPORT_URL points at the issues page,
+  https://github.com/ahjolinna/AtropOS-Linux/issues, which Discover's
+  "report this issue" links open.
+- Release 11. The repository already has 20261020-10.1.
+
+-------------------------------------------------------------------
 Wed Dec 09 20:24:52 UTC 2026 - ahjolinna <ahjolinna@yahoo.com>
 
 - Own /usr/share/pixmaps as mode 0555, matching filesystem. The logos

@@ -7,7 +7,7 @@
 
 Name:           AtropOS-release
 Version:        20261020
-Release:        9
+Release:        11
 Summary:        AtropOS
 License:        GPL-2.0-or-later
 Group:          System/Fhs
@@ -93,7 +93,7 @@ ANSI_COLOR="0;32"
 CPE_NAME="cpe:2.3:o:atropos:atropos:%{version}:*:*:*:*:*:*:*"
 # CPE 2.2
 #CPE_NAME="cpe:/o:atropos:atropos:%{version}"
-BUG_REPORT_URL="https://github.com/ahjolinna/AtropOS-Linux"
+BUG_REPORT_URL="https://github.com/ahjolinna/AtropOS-Linux/issues"
 SUPPORT_URL="https://github.com/ahjolinna/AtropOS-Linux"
 HOME_URL="https://github.com/ahjolinna/AtropOS-Linux"
 DOCUMENTATION_URL="https://github.com/ahjolinna/AtropOS-Linux"
