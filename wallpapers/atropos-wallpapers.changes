@@ -1,4 +1,12 @@
 -------------------------------------------------------------------
+Sat Jan 02 04:35:00 UTC 2027 - ahjolinna <ahjolinna@yahoo.com>
+
+- AtropOS 02, the default wallpaper, is now 5504x3072 instead of
+  1376x768. It is the same picture, in
+  atropos-02/contents/images/5504x3072.jpg.
+- Release 6. The repository already has 0.1.0-5.1.
+
+-------------------------------------------------------------------
 Tue Oct 27 23:58:00 UTC 2026 - ahjolinna <ahjolinna@yahoo.com>
 
 - Ship atropos-wallpapers-0.1.0.tar.xz. The unpacked source beside it

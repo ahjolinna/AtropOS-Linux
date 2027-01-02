@@ -7,14 +7,15 @@
 
 Name:           plasma6-lookandfeel-atropos
 Version:        0.5
-Release:        8
+Release:        9
 Summary:        AtropOS Plasma 6 splash screen
 License:        GPL-2.0-or-later
 Group:          System/GUI/KDE
 URL:            https://github.com/ahjolinna/AtropOS-Linux
 Source0:        %{name}-%{version}.tar.xz
 BuildArch:      noarch
-Requires:       atropos-wallpapers
+# The release that has the background picture under its present name.
+Requires:       atropos-wallpapers >= 0.1.0-6
 
 %description
 AtropOS login splash and global theme for Plasma 6. Choosing AtropOS

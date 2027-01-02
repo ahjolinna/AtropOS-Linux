@@ -234,13 +234,13 @@ if grep -q '^Theme=org.atropos.desktop$' "$root/performance/ksplashrc" \
     && grep -q '^Requires:[[:space:]]*kdeplasma6-addons$' "$root/patterns/patterns-atropos.spec" \
     && python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); assert d["KPlugin"]["Id"]=="org.atropos.desktop"; assert d["KPlugin"]["Name"]=="AtropOS"; assert d["KPlugin"]["Version"]=="0.5"' \
         "$splash/metadata.json" \
-    && [[ -s $splash/contents/splash/images/background.png ]] \
+    && [[ ! -e $splash/contents/splash/images/background.png ]] \
     && grep -q '^Image=atropos-02$' "$splash/contents/defaults" \
     && grep -q '^ColorScheme=AetherDark$' "$splash/contents/defaults" \
     && [[ -s $splash/contents/previews/preview.png ]] \
-    && grep -q 'file:///usr/share/wallpapers/atropos-02/contents/images/1376x768.jpg' \
+    && grep -q 'file:///usr/share/wallpapers/atropos-02/contents/images/5504x3072.jpg' \
         "$splash/contents/splash/Splash.qml" \
-    && grep -q '^Requires:[[:space:]]*atropos-wallpapers$' \
+    && grep -q '^Requires:[[:space:]]*atropos-wallpapers >= 0.1.0-6$' \
         "$root/splash/plasma6-lookandfeel-atropos.spec"; then
     ok "splash is AtropOS and the task switcher is Cover Switch"
 else
@@ -249,7 +249,7 @@ fi
 lnf_defaults=$src/aether/plasma6-theme-aether-dark-0.0.3a/look-and-feel/org.atropos.aether.desktop/contents/defaults
 wp=$src/wallpapers/atropos-wallpapers-0.1.0
 if grep -q '^Image=atropos-02$' "$lnf_defaults" \
-    && [[ -f $wp/atropos-02/contents/images/1376x768.jpg ]] \
+    && [[ -f $wp/atropos-02/contents/images/5504x3072.jpg ]] \
     && [[ -f $wp/wallpaper-animated.webm ]] \
     && grep -q 'file:///usr/share/atropos/wallpaper-animated.webm' "$wp/org.atropos.video/contents/ui/main.qml" \
     && grep -q '^Requires:[[:space:]]*atropos-wallpapers$' "$root/patterns/patterns-atropos.spec" \
@@ -286,7 +286,7 @@ fi
 if printf '%s\n' "$aether_defaults_in_tar" | grep -q '^Image=atropos-02$' \
     && printf '%s\n' "$aether_defaults_in_tar" | grep -q '^Theme=org.atropos.desktop$' \
     && printf '%s\n' "$aether_defaults_in_tar" | grep -q '^LayoutName=coverswitch$' \
-    && [[ -f $wp_tar ]] && tar -tJf "$wp_tar" | grep -q 'atropos-02/contents/images/1376x768.jpg' \
+    && [[ -f $wp_tar ]] && tar -tJf "$wp_tar" | grep -q 'atropos-02/contents/images/5504x3072.jpg' \
     && tar -tJf "$wp_tar" | grep -q 'atropos-05/contents/images/1584x672.jpg' \
     && tar -tJf "$wp_tar" | grep -q 'atropos-06/contents/images/1376x768.jpg' \
     && tar -tJf "$wp_tar" | grep -q 'atropos-07/contents/images/1376x768.jpg' \
@@ -296,13 +296,13 @@ if printf '%s\n' "$aether_defaults_in_tar" | grep -q '^Image=atropos-02$' \
     && [[ -f $splash_tar ]] && tar -xJOf "$splash_tar" \
         plasma6-lookandfeel-atropos-0.5/metadata.json \
         | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["KPlugin"]["Id"]=="org.atropos.desktop"' \
-    && tar -tJf "$splash_tar" | grep -q 'plasma6-lookandfeel-atropos-0.5/contents/splash/images/background.png' \
+    && ! tar -tJf "$splash_tar" | grep -q 'contents/splash/images/background.png' \
     && tar -xJOf "$splash_tar" \
         plasma6-lookandfeel-atropos-0.5/contents/defaults \
         | grep -q '^Image=atropos-02$' \
     && tar -xJOf "$splash_tar" \
         plasma6-lookandfeel-atropos-0.5/contents/splash/Splash.qml \
-        | grep -q 'file:///usr/share/wallpapers/atropos-02/contents/images/1376x768.jpg' \
+        | grep -q 'file:///usr/share/wallpapers/atropos-02/contents/images/5504x3072.jpg' \
     && tar -xJOf "$aether_tar" \
         plasma6-theme-aether-dark-0.0.3a/widgets/lineedit.svg \
         | grep -q '#1b1e20' \

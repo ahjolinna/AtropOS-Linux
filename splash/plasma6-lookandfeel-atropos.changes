@@ -1,4 +1,16 @@
 -------------------------------------------------------------------
+Sat Jan 02 04:35:00 UTC 2027 - ahjolinna <ahjolinna@yahoo.com>
+
+- The splash background is the 5504x3072 version of AtropOS 02. It is
+  read once, at the size of the screen. The file has a new name, so
+  atropos-wallpapers 0.1.0-6 or newer is required.
+- The splash preview in System Settings shows this splash. It still
+  showed the rose picture.
+- Remove the rose picture, contents/splash/images/background.png.
+  Nothing has used it since AtropOS 02 became the splash background.
+- Release 9. The repository already has 0.5-8.1.
+
+-------------------------------------------------------------------
 Tue Oct 27 23:55:00 UTC 2026 - ahjolinna <ahjolinna@yahoo.com>
 
 - Ship plasma6-lookandfeel-atropos-0.5.tar.xz. The unpacked source
