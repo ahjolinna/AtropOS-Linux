@@ -1,4 +1,15 @@
 -------------------------------------------------------------------
+Sat Jan 02 03:53:00 UTC 2027 - ahjolinna <ahjolinna@yahoo.com>
+
+- Turning automatic disk unlock back on no longer makes the TPM2 policy
+  private. After that repair the page could not read the policy, said
+  that automatic unlock was not finished, and did not offer the repair
+  again when it was needed. Everything the root helper starts now writes
+  files with the normal permissions.
+- A policy that may not be read is shown as "could not be checked", and
+  no longer as missing.
+
+-------------------------------------------------------------------
 Wed Dec 23 00:30:00 UTC 2026 - ahjolinna <ahjolinna@yahoo.com>
 
 - Enter presses the button that has the keyboard focus, also in the

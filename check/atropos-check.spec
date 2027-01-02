@@ -6,7 +6,7 @@
 
 Name:           atropos-check
 Version:        0.1.0
-Release:        12
+Release:        13
 Summary:        Check and repair an installed AtropOS system
 License:        MIT AND Apache-2.0
 Group:          System/Base
@@ -35,7 +35,8 @@ Requires:       zstd
 Reports whether an installed AtropOS system still matches the Kalpa and
 Slowroll layout: the btrfs root, the boot command line, the PackageKit
 backend, Discover, Baloo, and the systemd policy. The boot service repairs
-only writable /etc drift. It does not remount disks, rewrite fstab, rewrite
+only writable /etc drift, and the permissions of the TPM2 policy that
+AtropOS Hub reads. It does not remount disks, rewrite fstab, rewrite
 boot entries, or change the display manager. When TPM2 disk unlock
 stops working, for example after a BIOS update, it names what changed,
 and an interactive atropos-check --fix re-seals the disk key after asking

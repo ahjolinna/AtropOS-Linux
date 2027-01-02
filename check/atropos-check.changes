@@ -1,4 +1,17 @@
 -------------------------------------------------------------------
+Sat Jan 02 03:53:00 UTC 2027 - ahjolinna <ahjolinna@yahoo.com>
+
+- Do not say that there is no TPM2 policy, and to enroll again, when the
+  policy is only not readable. AtropOS Hub 0.2.1 and older made it
+  private when they re-sealed the disk. As a user the check is then
+  skipped, and a renewal that failed at boot is still reported.
+- The boot service and --fix make the policy readable again, as systemd
+  writes it, so the Hub can check disk unlock.
+- When the policy really is missing, the command also asks for a
+  recovery PIN.
+- Release 13. The repository already has 0.1.0-12.1.
+
+-------------------------------------------------------------------
 Mon Dec 21 20:40:00 UTC 2026 - ahjolinna <ahjolinna@yahoo.com>
 
 - Check TPM2 disk unlock. When a PCR that the sdbootutil policy binds

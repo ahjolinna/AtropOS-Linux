@@ -3,6 +3,7 @@
 # Report by default. --fix and the boot service correct only drift that
 # can be repaired on the writable /etc layer. The running snapshot keeps
 # /usr read-only, so restored drop-ins go under /etc and override /usr.
+# The one repair outside /etc is the mode of the TPM2 policy in /var.
 #
 # Not repaired here: fstab and mount options, the boot command line
 # (no sdbootutil), and which display manager is enabled. Those wait for
@@ -465,6 +466,32 @@ tpm2_stale_pcrs() {
     echo "$stale"
 }
 
+# True when the boot service could not renew the policy. A failure from
+# before the policy was last written (a re-seal by hand) is resolved.
+tpm2_predictions_failed() {
+    local failed_at policy_at
+    [[ $(systemctl is-failed sdbootutil-update-predictions.service 2>/dev/null || true) == failed ]] || return 1
+    failed_at=$(systemctl show --timestamp=unix -P ExecMainExitTimestamp \
+        sdbootutil-update-predictions.service 2>/dev/null || true)
+    failed_at=${failed_at#@}
+    policy_at=$(stat -c %Y "$pcrlock_json" 2>/dev/null || echo 0)
+    ! [[ $failed_at =~ ^[0-9]+$ ]] || ((failed_at >= policy_at))
+}
+
+# systemd writes the policy readable for everyone, and the Hub reads it as
+# the user. Hub 0.2.1 and older made it private when they re-sealed the disk.
+tpm2_policy_readable() {
+    local mode
+    [[ -f $pcrlock_json && ! -L $pcrlock_json ]] || return 0
+    mode=$(stat -c %a "$pcrlock_json") || return 0
+    (((8#$mode & 4) == 0)) || return 0
+    if chmod 0644 "$pcrlock_json"; then
+        fixed "made $pcrlock_json readable again, so that the Hub can check disk unlock"
+    else
+        bad "could not make $pcrlock_json readable"
+    fi
+}
+
 pcr_meaning() {
     case "$1" in
         0) echo "firmware code (a BIOS update changes it)" ;;
@@ -548,31 +575,28 @@ tpm2_guided_fix() {
 }
 
 tpm2_devices=$(tpm2_crypttab_devices)
+if ((apply)) && [[ -n $tpm2_devices ]]; then
+    tpm2_policy_readable
+fi
 if [[ -z $tpm2_devices ]]; then
     skipped "TPM2 disk unlock (no disk in /etc/crypttab unlocks with the TPM2)"
 elif [[ ! -e /dev/tpmrm0 ]]; then
     bad "/etc/crypttab unlocks with the TPM2, but there is no TPM2 device; check that the TPM is enabled in the BIOS"
 elif ! command -v jq >/dev/null 2>&1; then
     skipped "TPM2 policy (jq is not installed)"
+elif [[ ! -e $pcrlock_json ]]; then
+    bad "automatic disk unlock is not set up completely ($pcrlock_json is missing), so the disk asks for its passphrase. To finish, run: sudo sdbootutil enroll --method=tpm2 --ask-recovery-pin"
 elif [[ ! -r $pcrlock_json ]]; then
-    bad "no TPM2 policy in $pcrlock_json, so the disk asks for its passphrase; run: sudo sdbootutil enroll --method=tpm2"
+    # It is there, so nothing is missing. Only root can say if it fits.
+    skipped "TPM2 policy (run as root, $pcrlock_json is not readable)"
+    if tpm2_predictions_failed; then
+        bad "automatic disk unlock could not be renewed when the computer started, so the disk may ask for its passphrase. To see why, run: sudo atropos-check"
+    fi
 else
     stale=$(tpm2_stale_pcrs)
-    predictions=$(systemctl is-failed sdbootutil-update-predictions.service 2>/dev/null || true)
-    if [[ $predictions == failed ]]; then
-        # A failure from before the policy was last written (a re-seal
-        # by hand) is already resolved.
-        failed_at=$(systemctl show --timestamp=unix -P ExecMainExitTimestamp \
-            sdbootutil-update-predictions.service 2>/dev/null || true)
-        failed_at=${failed_at#@}
-        policy_at=$(stat -c %Y "$pcrlock_json" 2>/dev/null || echo 0)
-        if [[ $failed_at =~ ^[0-9]+$ ]] && ((failed_at < policy_at)); then
-            predictions=resolved
-        fi
-    fi
     if [[ -z $stale ]]; then
         ok "the TPM2 policy matches this boot, so the disk unlocks without a passphrase"
-        if [[ $predictions == failed ]]; then
+        if tpm2_predictions_failed; then
             bad "sdbootutil-update-predictions.service failed; see: journalctl -b -u sdbootutil-update-predictions"
         fi
     else

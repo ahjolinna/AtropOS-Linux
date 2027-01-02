@@ -1047,6 +1047,14 @@ if grep -q "runuser -u \"\$user\" -- /bin/sh -c 'umask 077; set -C; cat > \"\$1\
 else
     bad "one of the 2026-12-01 review fixes is missing (collect-logs, atropos-check writers, Firefox path, USB root disk, default shell, getpwuid_r)"
 fi
+# A TPM2 policy that only root may read was reported as a missing one.
+if grep -q '^elif \[\[ ! -e \$pcrlock_json \]\]; then$' "$root/check/atropos-check" \
+    && grep -q 'skipped "TPM2 policy (run as root, \$pcrlock_json is not readable)"' "$root/check/atropos-check" \
+    && grep -q '^    tpm2_policy_readable$' "$root/check/atropos-check"; then
+    ok "atropos-check tells an unreadable TPM2 policy from a missing one"
+else
+    bad "atropos-check reports an unreadable TPM2 policy as missing"
+fi
 # performance/atropos-oomd.cil adds what selinux-policy-targeted lacks for
 # systemd-oomd to kill (bsc#1274560). Once a newer policy mentions the bug,
 # test without the module and drop it if the kills still work. A mention
