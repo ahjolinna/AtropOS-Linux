@@ -1,4 +1,14 @@
 -------------------------------------------------------------------
+Sat Jan 02 04:10:00 UTC 2027 - ahjolinna <ahjolinna@yahoo.com>
+
+- Warn when 4 or more kernels are installed on a computer that unlocks
+  its disk with the TPM2, and show how to remove the old ones.
+  sdbootutil up to 2026-12-18 then has no room for the updated system:
+  its first start asks for the passphrase, and every later renewal
+  fails. Newer versions of sdbootutil do not need the warning.
+- Release 14. The repository already has 0.1.0-13.1.
+
+-------------------------------------------------------------------
 Sat Jan 02 03:53:00 UTC 2027 - ahjolinna <ahjolinna@yahoo.com>
 
 - Do not say that there is no TPM2 policy, and to enroll again, when the

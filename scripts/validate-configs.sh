@@ -1055,6 +1055,15 @@ if grep -q '^elif \[\[ ! -e \$pcrlock_json \]\]; then$' "$root/check/atropos-che
 else
     bad "atropos-check reports an unreadable TPM2 policy as missing"
 fi
+# Four kernels leave the next update no place in the TPM2 policy.
+if grep -q '^    tpm2_kernels_fit$' "$root/check/atropos-check" \
+    && hub_helper=$(tar -xOf "$root"/hub/atropos-hub-*.tar.xz --wildcards '*/service/atropos-hub-priv' 2>/dev/null) \
+    && grep -q '^    if keep_fewer_kernels; then$' <<<"$hub_helper" \
+    && grep -q 'multiversion.kernels = latest,running' <<<"$hub_helper"; then
+    ok "atropos-check warns about too many kernels for disk unlock, and the Hub limits them"
+else
+    bad "the limit on old kernels for TPM2 disk unlock is missing in atropos-check or the Hub"
+fi
 # performance/atropos-oomd.cil adds what selinux-policy-targeted lacks for
 # systemd-oomd to kill (bsc#1274560). Once a newer policy mentions the bug,
 # test without the module and drop it if the kills still work. A mention

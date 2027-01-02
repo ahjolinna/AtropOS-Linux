@@ -121,6 +121,15 @@ read_key() {
     ' "${files[@]}"
 }
 
+# How many kernels the running system has.
+installed_kernels() {
+    local vmlinuz count=0
+    for vmlinuz in /usr/lib/modules/*/vmlinuz; do
+        [[ -f $vmlinuz ]] && count=$((count + 1))
+    done
+    echo "$count"
+}
+
 unit_state() {
     systemctl is-enabled "$1" 2>/dev/null || true
 }
@@ -350,10 +359,7 @@ elif ! [[ -r $esp && -x $esp ]] || ! ls "$esp" >/dev/null 2>&1; then
 else
     avail=$(df -B1 --output=avail "$esp" 2>/dev/null | tail -n 1 | tr -d ' ')
     largest=$(find "$esp" -type f -name 'initrd-*' -printf '%s\n' 2>/dev/null | sort -n | tail -n 1)
-    kernels=0
-    for vmlinuz in /usr/lib/modules/*/vmlinuz; do
-        [[ -f $vmlinuz ]] && kernels=$((kernels + 1))
-    done
+    kernels=$(installed_kernels)
     if [[ -z $avail || -z $largest || $kernels -eq 0 ]]; then
         skipped "ESP free space (no initrd found on $esp)"
     else
@@ -574,7 +580,36 @@ tpm2_guided_fix() {
     esac
 }
 
+# The policy has room for 4 boot entries, one for each kernel of a system.
+# sdbootutil up to 2026-12-18 gives the running system its places first.
+# When that has 4 kernels, the updated system gets none: its first start
+# asks for the passphrase, and every later renewal fails. Newer versions
+# put the updated system first.
+tpm2_kernels_fit() {
+    local version kernels keep
+    version=$(rpm -q --qf '%{VERSION}\n' sdbootutil 2>/dev/null | head -n 1)
+    [[ $version =~ git([0-9]{8}) ]] || return 0
+    ((10#${BASH_REMATCH[1]} <= 20261218)) || return 0
+    kernels=$(installed_kernels)
+    if ((kernels < 4)); then
+        ok "automatic disk unlock has room for the installed kernels ($kernels, at most 3)"
+        return 0
+    fi
+    bad "$kernels kernels are installed, but automatic disk unlock works with 3 at most. After the next update, the disk asks for its passphrase. To see how to remove old kernels, run: atropos-check"
+    keep=$(read_key 'multiversion[.]kernels' /usr/etc/zypp/zypp.conf /etc/zypp/zypp.conf \
+        /usr/etc/zypp/zypp.conf.d/*.conf /etc/zypp/zypp.conf.d/*.conf)
+    if [[ -z $keep || $keep == *latest-* ]]; then
+        echo "        First keep only the newest version of each kernel:"
+        echo "          printf '[main]\nmultiversion.kernels = latest,running\n' | sudo tee /etc/zypp/zypp.conf.d/atropos-kernels.conf"
+    fi
+    echo "        Remove the old kernels: sudo transactional-update run zypper purge-kernels"
+    echo "        Restart and type the disk passphrase once. Then run: sudo atropos-check --fix"
+}
+
 tpm2_devices=$(tpm2_crypttab_devices)
+if [[ -n $tpm2_devices && -e /dev/tpmrm0 ]]; then
+    tpm2_kernels_fit
+fi
 if ((apply)) && [[ -n $tpm2_devices ]]; then
     tpm2_policy_readable
 fi

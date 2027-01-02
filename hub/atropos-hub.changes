@@ -1,4 +1,14 @@
 -------------------------------------------------------------------
+Sat Jan 02 04:10:00 UTC 2027 - ahjolinna <ahjolinna@yahoo.com>
+
+- Installing the newer kernel now also limits how many old kernels stay:
+  updates keep the newest version of each kind. Two versions of both
+  kernels left no room in the TPM2 policy for the next update, so the
+  disk asked for its passphrase. A multiversion.kernels setting in
+  /etc/zypp is left alone, and the limit is removed again when the
+  installation fails.
+
+-------------------------------------------------------------------
 Sat Jan 02 03:53:00 UTC 2027 - ahjolinna <ahjolinna@yahoo.com>
 
 - Turning automatic disk unlock back on no longer makes the TPM2 policy
