@@ -54,7 +54,7 @@
 
 /*
  * PackageKit installs no backend header. These match src/pk-backend-job.h
- * and src/pk-backend.h in PackageKit 1.4.0. A wrong prototype still links
+ * and src/pk-backend.h in PackageKit 1.4.0 and 1.4.1. A wrong one still links
  * and then crashes at run time, so check them when PackageKit changes
  * version.
  */
@@ -4738,7 +4738,7 @@ static guint test_item_calls;
 void pk_backend_job_set_status (PkBackendJob *job, PkStatusEnum status) { (void) job; test_status = status; }
 void pk_backend_job_set_allow_cancel (PkBackendJob *job, gboolean allow_cancel) { (void) job; test_allow_cancel = allow_cancel; }
 /*
- * PackageKit 1.4.0 refuses a drop unless the last value was 100 or 101.
+ * PackageKit 1.4 refuses a drop unless the last value was 100 or 101.
  * Discover 6.8 ignores values over 100 and reads the rest by status
  * (percentageWithStatus in PackageKitUpdater.cpp).
  */

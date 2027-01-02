@@ -931,8 +931,8 @@ if grep -qx 'application/x-rpm=org.kde.discover.desktop' "$root/packagekit/atrop
     && grep -qx '%config(noreplace) %{_sysconfdir}/xdg/mimeapps.list' "$pks" \
     && grep -qx 'd /var/cache/atropos-packagekit 0755 root root -' "$root/packagekit/atropos-packagekit-cache.conf" \
     && grep -qx '%{_tmpfilesdir}/atropos-packagekit-cache.conf' "$pks" \
-    && grep -qx 'if \[ "$pk_version" != 1.4.0 \]; then' "$pks"; then
-    ok "Discover does not open .rpm files, the backend cache is packaged, and %check pins PackageKit 1.4.0"
+    && grep -qx '1\.4\.0|1\.4\.1) ;;' "$pks"; then
+    ok "Discover does not open .rpm files, the backend cache is packaged, and %check pins PackageKit 1.4.0 and 1.4.1"
 else
     bad "the .rpm association, the cache tmpfiles line or the PackageKit version check is missing"
 fi

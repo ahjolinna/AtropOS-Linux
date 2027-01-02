@@ -6,7 +6,7 @@
 
 Name:           PackageKit-backend-atropos
 Version:        0.1.0
-Release:        24
+Release:        25
 Summary:        PackageKit backend that stages AtropOS updates
 License:        GPL-2.0-or-later
 Group:          System/Packages
@@ -79,15 +79,18 @@ gcc -shared -fPIC %{optflags} -Wall -Wextra \
 	$(pkg-config --libs glib-2.0 packagekit-glib2)
 
 %check
-# The backend copies PackageKit 1.4.0's backend prototypes: PackageKit
-# installs no backend header, and a wrong prototype still links. For a new
-# PackageKit, compare them with its pk-backend.h and pk-backend-job.h,
-# then change the version here.
+# The backend copies PackageKit's backend prototypes: PackageKit installs
+# no backend header, and a wrong prototype still links. They are the same
+# in the versions below. For a new PackageKit, compare them with its
+# pk-backend.h and pk-backend-job.h, then add the version here.
 pk_version=$(pkg-config --modversion packagekit-glib2)
-if [ "$pk_version" != 1.4.0 ]; then
-	echo "PackageKit is $pk_version, not 1.4.0: check the backend prototypes" >&2
+case "$pk_version" in
+1.4.0|1.4.1) ;;
+*)
+	echo "PackageKit $pk_version is new: check the backend prototypes" >&2
 	exit 1
-fi
+	;;
+esac
 # The parser and error-text tests in the source. A failure stops the build.
 gcc %{optflags} -Wall -Wextra -DATROPOS_PK_TEST \
 	$(pkg-config --cflags glib-2.0 packagekit-glib2) \

@@ -1,4 +1,14 @@
 -------------------------------------------------------------------
+Sat Jan 02 04:14:00 UTC 2027 - ahjolinna <ahjolinna@yahoo.com>
+
+- Build with PackageKit 1.4.1. %check stopped there, as it does for
+  every version whose backend prototypes were not compared yet. They
+  are the same as in 1.4.0, and so is the code that reads what the
+  backend sends. 1.4.1 refuses package ids with control characters;
+  the ids of this backend have none.
+- Release 25. The repository already has 0.1.0-24.2.
+
+-------------------------------------------------------------------
 Sun Dec 27 02:00:00 UTC 2026 - ahjolinna <ahjolinna@yahoo.com>
 
 - Update All checks the free space before anything runs. When the
